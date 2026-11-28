@@ -20,7 +20,6 @@ import com.cinema.data.api.TmdbConfig
 import com.cinema.data.model.MediaItem
 import com.cinema.ui.screens.DetailScreen
 import com.cinema.ui.screens.HomeScreen
-import com.cinema.ui.screens.InternalPlayerScreen
 import com.cinema.ui.screens.PersonScreen
 import com.cinema.ui.screens.PlayerScreen
 import com.cinema.ui.theme.CinemaTheme
@@ -44,7 +43,6 @@ private const val ROUTE_DETAIL  =
     "detail?imdb={imdb}&tmdb={tmdb}&tv={tv}&title={title}" +
     "&year={year}&poster={poster}&rating={rating}&genre={genre}"
 private const val ROUTE_PLAYER  = "player?url={url}&title={title}"
-private const val ROUTE_IPLAY   = "iplay?url={url}&title={title}&ref={ref}&ua={ua}"
 private const val ROUTE_PERSON  = "person?id={id}&name={name}"
 
 private fun personRoute(id: Int, name: String) =
@@ -109,18 +107,12 @@ fun CinemaNavigation() {
                             "player?url=${Uri.encode(url)}&title=${Uri.encode(title)}"
                         )
                     },
-                    onInternalPlay = { streamUrl, title, referer, userAgent ->
-                        navController.navigate(
-                            "iplay?url=${Uri.encode(streamUrl)}&title=${Uri.encode(title)}" +
-                                "&ref=${Uri.encode(referer.orEmpty())}&ua=${Uri.encode(userAgent.orEmpty())}"
-                        )
-                    },
                     onPersonClick  = { id, name -> navController.navigate(personRoute(id, name)) }
                 )
             }
         }
 
-        // ── WebView player ────────────────────────────────────────────────────
+        // ── Player (Server 2) ─────────────────────────────────────────────────
         composable(
             route     = ROUTE_PLAYER,
             arguments = listOf(stringArg("url"), stringArg("title"))
@@ -129,20 +121,6 @@ fun CinemaNavigation() {
                 url   = entry.arguments?.getString("url").orEmpty(),
                 title = entry.arguments?.getString("title").orEmpty(),
                 onBack= { navController.popBackStack() }
-            )
-        }
-
-        // ── Internal ExoPlayer ────────────────────────────────────────────────
-        composable(
-            route     = ROUTE_IPLAY,
-            arguments = listOf(stringArg("url"), stringArg("title"), stringArg("ref"), stringArg("ua"))
-        ) { entry ->
-            InternalPlayerScreen(
-                streamUrl = entry.arguments?.getString("url").orEmpty(),
-                title     = entry.arguments?.getString("title").orEmpty(),
-                referer   = entry.arguments?.getString("ref")?.ifBlank { null },
-                userAgent = entry.arguments?.getString("ua")?.ifBlank { null },
-                onBack    = { navController.popBackStack() }
             )
         }
 
