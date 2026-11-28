@@ -24,20 +24,25 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -50,11 +55,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -62,10 +70,14 @@ import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.LifecycleOwner
-import com.cinema.data.makeBrowserLike
-import com.cinema.data.api.EmbedProviders
-import com.cinema.data.api.VidApiPlayer
+import androidx.webkit.WebSettingsCompat
+import androidx.webkit.WebViewFeature
+import com.cinema.data.api.Server2
+import com.cinema.ui.theme.CinemaBackground
+import com.cinema.ui.theme.CinemaCard
 import com.cinema.ui.theme.CinemaHint
+import com.cinema.ui.theme.CinemaMuted
+import com.cinema.ui.theme.CinemaOnPrimary
 import com.cinema.ui.theme.CinemaPrimary
 import com.cinema.ui.theme.CinemaRed
 import com.cinema.ui.theme.CinemaText
@@ -80,7 +92,7 @@ fun PlayerScreen(
     val context = LocalContext.current
     val activity = remember(context) { context.findActivity() }
 
-    val safeUrl = remember(url) { url.takeIf { isAllowedPlayerUrl(it) } }
+    val safeUrl = remember(url) { url.takeIf { Server2.isAllowedUrl(it) } }
 
     var loading by remember { mutableStateOf(safeUrl != null) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -98,6 +110,24 @@ fun PlayerScreen(
         fullscreenCallback?.onCustomViewHidden()
         fullscreenCallback = null
         fullscreenView = null
+    }
+
+    // The player is loaded the way the IMDbPlay extension does it: inside an
+    // <iframe> on a page whose origin is imdb.com, so the server sees the same
+    // Referer it was built for.
+    fun loadPlayer(wv: WebView) {
+        val u = safeUrl ?: return
+        wv.loadDataWithBaseURL(
+            "https://www.imdb.com/", iframeWrapperHtml(u), "text/html", "utf-8", null
+        )
+    }
+
+    fun reload() {
+        error = null
+        loading = true
+        slow = false
+        status = "Reloading…"
+        webViewHolder[0]?.let { loadPlayer(it) }
     }
 
     LaunchedEffect(safeUrl) {
@@ -149,41 +179,47 @@ fun PlayerScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color.Black)
+            .background(CinemaBackground)
     ) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .systemBarsPadding()
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = onBack) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                        contentDescription = "Back",
-                        tint = CinemaText
+            // ── Top bar ──────────────────────────────────────────────────────
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                BarButton(onClick = onBack) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back", tint = CinemaText,
+                        modifier = Modifier.size(20.dp))
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "NOW PLAYING",
+                        color = CinemaPrimary,
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            letterSpacing = 1.6.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    )
+                    Text(
+                        text = title,
+                        color = CinemaText,
+                        style = MaterialTheme.typography.titleMedium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
-                Text(
-                    text = title,
-                    color = CinemaText,
-                    style = MaterialTheme.typography.titleMedium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
-                )
-                IconButton(
-                    onClick = {
-                        error = null
-                        loading = true
-                        slow = false
-                        status = "Reloading…"
-                        webViewHolder[0]?.reload()
-                    }
-                ) {
-                    Icon(Icons.Default.Refresh, contentDescription = "Reload", tint = CinemaText)
+                BarButton(onClick = { reload() }) {
+                    Icon(Icons.Default.Refresh, "Reload", tint = CinemaText,
+                        modifier = Modifier.size(20.dp))
                 }
-                IconButton(
+                BarButton(
                     onClick = {
                         if (safeUrl != null) {
                             try {
@@ -196,24 +232,21 @@ fun PlayerScreen(
                         }
                     }
                 ) {
-                    Icon(
-                        Icons.AutoMirrored.Filled.OpenInNew,
-                        contentDescription = "Open in browser",
-                        tint = CinemaText
-                    )
+                    Icon(Icons.AutoMirrored.Filled.OpenInNew, "Open in browser", tint = CinemaText,
+                        modifier = Modifier.size(20.dp))
                 }
             }
 
-            // Diagnostics line: tells us WHY a black screen happens.
+            // Diagnostics: tells us WHY a black screen happens.
             Text(
                 text = if (slow && loading) {
-                    "Still loading… the player site may be unreachable from this network. $status"
+                    "Still loading… the player may be unreachable from this network. $status"
                 } else {
                     status
                 },
                 color = CinemaHint,
                 style = MaterialTheme.typography.labelSmall,
-                maxLines = 3,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp)
             )
@@ -228,6 +261,7 @@ fun PlayerScreen(
                 )
             }
 
+            // ── Player ───────────────────────────────────────────────────────
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -247,7 +281,7 @@ fun PlayerScreen(
                                     allowContentAccess = false
                                     mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
                                     javaScriptCanOpenWindowsAutomatically = false
-                                    // true so that onCreateWindow is called and we can block ad popups
+                                    // true so onCreateWindow is called and popup ads can be blocked
                                     // (with false, a popup would replace the player page itself).
                                     setSupportMultipleWindows(true)
                                     databaseEnabled = true
@@ -255,7 +289,6 @@ fun PlayerScreen(
                                     loadWithOverviewMode = true
                                 }
 
-                                // Clean Chrome UA + no X-Requested-With header (needed for captchas).
                                 makeBrowserLike()
 
                                 CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
@@ -311,15 +344,13 @@ fun PlayerScreen(
                                     ) {
                                         loading = true
                                         error = null
-                                        status = "Opening ${Uri.parse(pageUrl ?: "").host.orEmpty()}…"
+                                        status = "Opening player…"
                                     }
 
                                     override fun onPageFinished(view: WebView?, pageUrl: String?) {
                                         loading = false
                                         CookieManager.getInstance().flush()
-                                        if (error == null) {
-                                            status = "Loaded ${Uri.parse(pageUrl ?: "").host.orEmpty()}"
-                                        }
+                                        if (error == null) status = "Player ready"
                                     }
 
                                     override fun onReceivedError(
@@ -357,8 +388,7 @@ fun PlayerScreen(
                                         status = "SSL error ${sslError?.primaryError}"
                                     }
 
-                                    // Only block exotic schemes (intent:, market:, ...). about:, blob:
-                                    // and data: are used internally by captcha / player iframes.
+                                    // Only block exotic schemes (intent:, market:, ...).
                                     override fun shouldOverrideUrlLoading(
                                         view: WebView?,
                                         request: WebResourceRequest?
@@ -372,7 +402,7 @@ fun PlayerScreen(
                                 }
 
                                 webViewHolder[0] = this
-                                loadUrl(safeUrl)
+                                loadPlayer(this)
                             }
                         },
                         onRelease = { webView ->
@@ -386,21 +416,34 @@ fun PlayerScreen(
                 }
 
                 if (loading && error == null) {
-                    CircularProgressIndicator(
-                        color = CinemaPrimary,
-                        modifier = Modifier.align(Alignment.Center)
-                    )
+                    Column(
+                        modifier = Modifier.align(Alignment.Center),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        CircularProgressIndicator(color = CinemaPrimary)
+                        Text("Preparing your movie…", color = CinemaMuted,
+                            style = MaterialTheme.typography.bodySmall)
+                    }
                 }
 
                 error?.let { message ->
-                    Text(
-                        text = message,
-                        color = CinemaRed,
-                        textAlign = TextAlign.Center,
+                    Column(
                         modifier = Modifier
                             .align(Alignment.Center)
-                            .padding(24.dp)
-                    )
+                            .padding(24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(14.dp)
+                    ) {
+                        Text(message, color = CinemaRed, textAlign = TextAlign.Center)
+                        Button(
+                            onClick = { reload() },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = CinemaPrimary,
+                                contentColor = CinemaOnPrimary
+                            )
+                        ) { Text("Try again", fontWeight = FontWeight.Bold) }
+                    }
                 }
             }
         }
@@ -421,15 +464,43 @@ fun PlayerScreen(
     }
 }
 
+@Composable
+private fun BarButton(onClick: () -> Unit, content: @Composable () -> Unit) {
+    Box(
+        modifier = Modifier
+            .size(40.dp)
+            .clip(CircleShape)
+            .background(CinemaCard)
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) { content() }
+}
+
+private fun iframeWrapperHtml(src: String): String {
+    val safe = src.replace("\"", "%22")
+    return """<!doctype html><html><head>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>html,body{margin:0;height:100%;background:#000;overflow:hidden}
+iframe{position:absolute;top:0;left:0;width:100%;height:100%;border:0;background:#000}</style>
+</head><body>
+<iframe src="$safe" allow="autoplay *; fullscreen *; encrypted-media *"
+ allowfullscreen referrerpolicy="origin"></iframe>
+</body></html>"""
+}
+
 /**
- * Only ever load https pages whose host is a known player: the fixed VidAPI
- * host, or one of the tmdb-embed-providers hosts.
+ * Makes the WebView look like normal Chrome to anti-bot / captcha scripts:
+ * the real Chromium UA minus the WebView markers, and no
+ * "X-Requested-With: <package>" header (the classic WebView giveaway).
  */
-private fun isAllowedPlayerUrl(url: String): Boolean {
-    val uri = Uri.parse(url)
-    if (uri.scheme != "https") return false
-    val host = uri.host ?: return false
-    return host == VidApiPlayer.HOST || host in EmbedProviders.allHosts
+private fun WebView.makeBrowserLike() {
+    settings.userAgentString = WebSettings.getDefaultUserAgent(context)
+        .replace("; wv", "")
+        .replace(" Version/4.0", "")
+        .replace(Regex(" Build/[^;)]+"), "")
+    if (WebViewFeature.isFeatureSupported(WebViewFeature.REQUESTED_WITH_HEADER_ALLOW_LIST)) {
+        WebSettingsCompat.setRequestedWithHeaderOriginAllowList(settings, emptySet())
+    }
 }
 
 private fun Context.findActivity(): Activity? {
