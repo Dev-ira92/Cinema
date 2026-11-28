@@ -80,6 +80,7 @@ dependencies {
     // ExoPlayer — internal video player
     implementation(libs.media3.exoplayer)
     implementation(libs.media3.exoplayer.hls)
+    implementation(libs.media3.exoplayer.dash)
     implementation(libs.media3.ui)
 
     debugImplementation("androidx.compose.ui:ui-tooling")
