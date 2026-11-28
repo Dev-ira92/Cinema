@@ -44,11 +44,13 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -99,7 +101,9 @@ fun PlayerScreen(
     var status by remember { mutableStateOf("Starting…") }
     var slow by remember { mutableStateOf(false) }
     var frameLine by remember { mutableStateOf("Waiting for player frame…") }
-    var problemLine by remember { mutableStateOf("") }
+    val problems = remember { mutableStateListOf<String>() }
+    var dnsFailures by remember { mutableStateOf(0) }
+    var relaxedSsl by remember { mutableStateOf(false) }
 
     var fullscreenView by remember { mutableStateOf<View?>(null) }
     var fullscreenCallback by remember { mutableStateOf<WebChromeClient.CustomViewCallback?>(null) }
@@ -123,13 +127,21 @@ fun PlayerScreen(
         )
     }
 
+    fun addProblem(text: String) {
+        if (text !in problems) {
+            problems.add(text)
+            if (problems.size > 4) problems.removeAt(0)
+        }
+    }
+
     fun reload() {
         error = null
         loading = true
         slow = false
         status = "Reloading…"
         frameLine = "Waiting for player frame…"
-        problemLine = ""
+        problems.clear()
+        dnsFailures = 0
         webViewHolder[0]?.let { loadPlayer(it) }
     }
 
@@ -259,15 +271,38 @@ fun PlayerScreen(
                 style = MaterialTheme.typography.labelSmall,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp)
             )
-            if (problemLine.isNotEmpty()) {
+            problems.forEach { line ->
                 Text(
-                    text = problemLine,
+                    text = line,
                     color = CinemaRed,
                     style = MaterialTheme.typography.labelSmall,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp)
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 1.dp)
                 )
+            }
+            if (dnsFailures > 0) {
+                Text(
+                    text = "$dnsFailures hosts could not be resolved (usually ad domains)",
+                    color = CinemaHint,
+                    style = MaterialTheme.typography.labelSmall,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 1.dp)
+                )
+            }
+            if (relaxedSsl) {
+                Text(
+                    text = "Relaxed SSL is ON for third-party hosts (this session only)",
+                    color = CinemaPrimary,
+                    style = MaterialTheme.typography.labelSmall,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 1.dp)
+                )
+            } else if (problems.any { it.startsWith("SSL") }) {
+                TextButton(
+                    onClick = { relaxedSsl = true; reload() },
+                    modifier = Modifier.padding(horizontal = 8.dp)
+                ) {
+                    Text("Retry with relaxed SSL for third-party hosts", color = CinemaPrimary)
+                }
             }
 
             // ── Player ───────────────────────────────────────────────────────
@@ -361,7 +396,8 @@ fun PlayerScreen(
                                         error = null
                                         status = "Opening player…"
                                         frameLine = "Waiting for player frame…"
-                                        problemLine = ""
+                                        problems.clear()
+                                        dnsFailures = 0
                                     }
 
                                     override fun onPageFinished(view: WebView?, pageUrl: String?) {
@@ -381,7 +417,11 @@ fun PlayerScreen(
                                             error = "Unable to load the player ($detail)."
                                             status = "Error $detail"
                                         } else {
-                                            problemLine = "Resource error $detail (${request?.url?.host})"
+                                            if (err?.errorCode == WebViewClient.ERROR_HOST_LOOKUP) {
+                                                dnsFailures++
+                                            } else {
+                                                addProblem("Resource error $detail (${request?.url?.host})")
+                                            }
                                         }
                                     }
 
@@ -391,7 +431,7 @@ fun PlayerScreen(
                                         errorResponse: WebResourceResponse?
                                     ) {
                                         val code = errorResponse?.statusCode ?: return
-                                        problemLine = "HTTP $code from ${request?.url?.host}${request?.url?.path.orEmpty()}"
+                                        addProblem("HTTP $code from ${request?.url?.host}${request?.url?.path.orEmpty()}")
                                     }
 
                                     override fun onReceivedSslError(
@@ -399,10 +439,26 @@ fun PlayerScreen(
                                         handler: SslErrorHandler?,
                                         sslError: SslError?
                                     ) {
-                                        handler?.cancel()
-                                        loading = false
-                                        error = "Secure connection failed (SSL ${sslError?.primaryError})."
-                                        status = "SSL error ${sslError?.primaryError}"
+                                        val host = runCatching { Uri.parse(sslError?.url.orEmpty()).host }
+                                            .getOrNull().orEmpty()
+                                        val kind = sslErrorName(sslError?.primaryError)
+                                        val issuer = sslError?.certificate?.issuedBy?.cName.orEmpty()
+
+                                        if (host == Server2.HOST) {
+                                            // The player itself: never bypass.
+                                            handler?.cancel()
+                                            loading = false
+                                            error = "Secure connection to the player failed ($kind)."
+                                            status = "SSL error: $kind"
+                                            addProblem("SSL $kind for $host (issuer: $issuer)")
+                                        } else if (relaxedSsl) {
+                                            // Opt-in, this session only, third-party hosts only.
+                                            addProblem("SSL $kind for $host (allowed, issuer: $issuer)")
+                                            handler?.proceed()
+                                        } else {
+                                            handler?.cancel()
+                                            addProblem("SSL $kind for $host (issuer: $issuer)")
+                                        }
                                     }
 
                                     // Only block exotic schemes (intent:, market:, ...).
@@ -479,6 +535,16 @@ fun PlayerScreen(
             }
         }
     }
+}
+
+private fun sslErrorName(code: Int?): String = when (code) {
+    SslError.SSL_NOTYETVALID -> "NOT_YET_VALID"
+    SslError.SSL_EXPIRED     -> "EXPIRED"
+    SslError.SSL_IDMISMATCH  -> "HOST_MISMATCH"
+    SslError.SSL_UNTRUSTED   -> "UNTRUSTED"
+    SslError.SSL_DATE_INVALID-> "DATE_INVALID"
+    SslError.SSL_INVALID     -> "INVALID"
+    else                     -> "UNKNOWN($code)"
 }
 
 private const val QUIET_CONSOLE_JS =
