@@ -6,7 +6,7 @@
     <application
         android:name=".CinemaApp"
         android:allowBackup="false"
-        android:usesCleartextTraffic="false"
+        android:usesCleartextTraffic="true"
         android:networkSecurityConfig="@xml/network_security"
         android:label="Cinema"
         android:icon="@mipmap/ic_launcher"
