@@ -1,10 +1,7 @@
 package com.cinema.viewmodel
 
-import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.cinema.data.ExtractedStream
-import com.cinema.data.extractStreamFromEmbed
 import com.cinema.data.api.TmdbApi
 import com.cinema.data.api.TmdbDetails
 import com.cinema.data.api.TmdbEpisode
@@ -32,10 +29,6 @@ data class DetailUiState(
     val episodes          : List<TmdbEpisode> = emptyList(),
     val episodesLoading   : Boolean          = false,
     val episodesError     : String?          = null,
-    val streamLoading     : Boolean          = false,
-    val streamStatus      : String           = "",
-    val streamError       : String?          = null,
-    val extractedStream   : ExtractedStream? = null,
 )
 
 class DetailViewModel : ViewModel() {
@@ -46,7 +39,6 @@ class DetailViewModel : ViewModel() {
     private var loadedToken : String? = null
     private var tmdbId      : Int?    = null
     private var seasonJob   : Job?    = null
-    private var streamJob   : Job?    = null
     private val seasonCache = mutableMapOf<Int, List<TmdbEpisode>>()
 
     fun load(tmdbIdText: String?, imdbId: String?, isTv: Boolean, key: String) {
@@ -151,49 +143,6 @@ class DetailViewModel : ViewModel() {
                     it.copy(translating = false, translateError = "Translation failed. Try again later.")
                 }
             }
-        }
-    }
-
-    fun fetchDirectStream(context: Context, embedUrl: String) {
-        if (_state.value.streamLoading) return
-        streamJob?.cancel()
-        streamJob = viewModelScope.launch {
-            _state.update {
-                it.copy(
-                    streamLoading   = true,
-                    streamStatus    = "Starting...",
-                    streamError     = null,
-                    extractedStream = null
-                )
-            }
-            val result = extractStreamFromEmbed(
-                context  = context,
-                embedUrl = embedUrl,
-                onStatus = { status -> _state.update { it.copy(streamStatus = status) } }
-            )
-            _state.update {
-                it.copy(
-                    streamLoading   = false,
-                    extractedStream = result,
-                    streamStatus    = if (result != null) "Stream ready — ${result.quality}"
-                                      else "No stream found",
-                    streamError     = if (result == null)
-                        "Could not extract a direct stream. The player site may require JavaScript."
-                        else null
-                )
-            }
-        }
-    }
-
-    fun clearExtractedStream() {
-        streamJob?.cancel()
-        _state.update {
-            it.copy(
-                streamLoading   = false,
-                streamStatus    = "",
-                streamError     = null,
-                extractedStream = null
-            )
         }
     }
 
