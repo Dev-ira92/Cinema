@@ -13,6 +13,8 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.webkit.WebSettingsCompat
+import androidx.webkit.WebViewFeature
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.coroutines.resume
@@ -23,10 +25,24 @@ data class ExtractedStream(
     val headers: Map<String, String> = emptyMap()
 )
 
-/** UA واقعی Chrome موبایل */
-const val CHROME_MOBILE_UA =
-    "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) " +
-    "Chrome/124.0.0.0 Mobile Safari/537.36"
+/**
+ * UA موتور واقعی WebView گوشی، بدون نشانه‌های WebView
+ */
+fun chromeUserAgent(context: Context): String =
+    WebSettings.getDefaultUserAgent(context)
+        .replace("; wv", "")
+        .replace(" Version/4.0", "")
+        .replace(Regex(" Build/[^;)]+"), "")
+
+/**
+ * WebView رو شبیه Chrome واقعی می‌کنه: UA تمیز + حذف هدر X-Requested-With
+ */
+fun WebView.makeBrowserLike() {
+    settings.userAgentString = chromeUserAgent(context)
+    if (WebViewFeature.isFeatureSupported(WebViewFeature.REQUESTED_WITH_HEADER_ALLOW_LIST)) {
+        WebSettingsCompat.setRequestedWithHeaderOriginAllowList(settings, emptySet())
+    }
+}
 
 /** خودکار دکمه Play رو می‌زنه تا سایت لینک استریم رو بفرسته */
 private const val AUTOCLICK_JS = """
@@ -93,13 +109,13 @@ suspend fun extractStreamFromEmbed(
                 mixedContentMode                 = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
                 mediaPlaybackRequiresUserGesture = false
                 javaScriptCanOpenWindowsAutomatically = false
-                userAgentString                  = CHROME_MOBILE_UA
             }
+            wv.makeBrowserLike()
 
             CookieManager.getInstance().setAcceptCookie(true)
             CookieManager.getInstance().setAcceptThirdPartyCookies(wv, true)
 
-            val ua = CHROME_MOBILE_UA
+            val ua = chromeUserAgent(context)
             var pageReferer = embedUrl
 
             wv.webViewClient = object : WebViewClient() {
