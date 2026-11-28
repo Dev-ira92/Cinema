@@ -12,7 +12,6 @@ import android.net.http.SslError
 import android.os.Message
 import android.view.View
 import android.view.ViewGroup
-import android.webkit.ConsoleMessage
 import android.webkit.CookieManager
 import android.webkit.SslErrorHandler
 import android.webkit.WebChromeClient
@@ -71,6 +70,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.webkit.WebSettingsCompat
+import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import com.cinema.data.api.Server2
 import com.cinema.ui.theme.CinemaBackground
@@ -98,7 +98,8 @@ fun PlayerScreen(
     var error by remember { mutableStateOf<String?>(null) }
     var status by remember { mutableStateOf("Starting…") }
     var slow by remember { mutableStateOf(false) }
-    var consoleLine by remember { mutableStateOf("") }
+    var frameLine by remember { mutableStateOf("Waiting for player frame…") }
+    var problemLine by remember { mutableStateOf("") }
 
     var fullscreenView by remember { mutableStateOf<View?>(null) }
     var fullscreenCallback by remember { mutableStateOf<WebChromeClient.CustomViewCallback?>(null) }
@@ -127,6 +128,8 @@ fun PlayerScreen(
         loading = true
         slow = false
         status = "Reloading…"
+        frameLine = "Waiting for player frame…"
+        problemLine = ""
         webViewHolder[0]?.let { loadPlayer(it) }
     }
 
@@ -250,10 +253,16 @@ fun PlayerScreen(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp)
             )
-            if (consoleLine.isNotEmpty()) {
+            Text(
+                text = frameLine,
+                color = CinemaHint,
+                style = MaterialTheme.typography.labelSmall,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp)
+            )
+            if (problemLine.isNotEmpty()) {
                 Text(
-                    text = consoleLine,
-                    color = CinemaHint,
+                    text = problemLine,
+                    color = CinemaRed,
                     style = MaterialTheme.typography.labelSmall,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
@@ -291,6 +300,15 @@ fun PlayerScreen(
 
                                 makeBrowserLike()
 
+                                // Silence console.* inside every frame before the page's own scripts run.
+                                // Some players watch console behaviour to guess "DevTools is open" and
+                                // blank themselves; a WebView with a console listener can trip that.
+                                if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+                                    WebViewCompat.addDocumentStartJavaScript(
+                                        this, QUIET_CONSOLE_JS, setOf("*")
+                                    )
+                                }
+
                                 CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
 
                                 webChromeClient = object : WebChromeClient() {
@@ -327,12 +345,9 @@ fun PlayerScreen(
                                         return false
                                     }
 
-                                    override fun onConsoleMessage(message: ConsoleMessage?): Boolean {
-                                        val m = message ?: return true
-                                        if (m.messageLevel() == ConsoleMessage.MessageLevel.ERROR) {
-                                            consoleLine = "JS: ${m.message()}"
-                                        }
-                                        return true
+                                    // The wrapper page sets its title when the <iframe> finished loading.
+                                    override fun onReceivedTitle(view: WebView?, title: String?) {
+                                        if (title == "frame-loaded") frameLine = "Player frame loaded"
                                     }
                                 }
 
@@ -345,6 +360,8 @@ fun PlayerScreen(
                                         loading = true
                                         error = null
                                         status = "Opening player…"
+                                        frameLine = "Waiting for player frame…"
+                                        problemLine = ""
                                     }
 
                                     override fun onPageFinished(view: WebView?, pageUrl: String?) {
@@ -364,7 +381,7 @@ fun PlayerScreen(
                                             error = "Unable to load the player ($detail)."
                                             status = "Error $detail"
                                         } else {
-                                            status = "Resource error $detail (${request?.url?.host})"
+                                            problemLine = "Resource error $detail (${request?.url?.host})"
                                         }
                                     }
 
@@ -374,7 +391,7 @@ fun PlayerScreen(
                                         errorResponse: WebResourceResponse?
                                     ) {
                                         val code = errorResponse?.statusCode ?: return
-                                        status = "HTTP $code from ${request?.url?.host}${request?.url?.path.orEmpty()}"
+                                        problemLine = "HTTP $code from ${request?.url?.host}${request?.url?.path.orEmpty()}"
                                     }
 
                                     override fun onReceivedSslError(
@@ -464,6 +481,12 @@ fun PlayerScreen(
     }
 }
 
+private const val QUIET_CONSOLE_JS =
+    "(function(){try{var n=function(){};" +
+    "['log','info','warn','error','debug','table','dir','dirxml','trace','clear'," +
+    "'group','groupEnd','groupCollapsed','count','time','timeEnd'].forEach(function(k){" +
+    "try{console[k]=n}catch(e){}})}catch(e){}})();"
+
 @Composable
 private fun BarButton(onClick: () -> Unit, content: @Composable () -> Unit) {
     Box(
@@ -484,7 +507,7 @@ private fun iframeWrapperHtml(src: String): String {
 iframe{position:absolute;top:0;left:0;width:100%;height:100%;border:0;background:#000}</style>
 </head><body>
 <iframe src="$safe" allow="autoplay *; fullscreen *; encrypted-media *"
- allowfullscreen referrerpolicy="origin"></iframe>
+ allowfullscreen referrerpolicy="origin" onload="document.title='frame-loaded'"></iframe>
 </body></html>"""
 }
 
