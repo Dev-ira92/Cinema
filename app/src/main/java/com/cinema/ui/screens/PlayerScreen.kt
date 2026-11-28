@@ -9,8 +9,10 @@ import android.content.pm.ActivityInfo
 import android.graphics.Bitmap
 import android.net.Uri
 import android.net.http.SslError
+import android.os.Message
 import android.view.View
 import android.view.ViewGroup
+import android.webkit.ConsoleMessage
 import android.webkit.CookieManager
 import android.webkit.SslErrorHandler
 import android.webkit.WebChromeClient
@@ -60,6 +62,7 @@ import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.LifecycleOwner
+import com.cinema.data.makeBrowserLike
 import com.cinema.data.api.EmbedProviders
 import com.cinema.data.api.VidApiPlayer
 import com.cinema.ui.theme.CinemaHint
@@ -83,6 +86,7 @@ fun PlayerScreen(
     var error by remember { mutableStateOf<String?>(null) }
     var status by remember { mutableStateOf("Starting…") }
     var slow by remember { mutableStateOf(false) }
+    var consoleLine by remember { mutableStateOf("") }
 
     var fullscreenView by remember { mutableStateOf<View?>(null) }
     var fullscreenCallback by remember { mutableStateOf<WebChromeClient.CustomViewCallback?>(null) }
@@ -213,6 +217,16 @@ fun PlayerScreen(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp)
             )
+            if (consoleLine.isNotEmpty()) {
+                Text(
+                    text = consoleLine,
+                    color = CinemaHint,
+                    style = MaterialTheme.typography.labelSmall,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp)
+                )
+            }
 
             Box(
                 modifier = Modifier
@@ -233,13 +247,16 @@ fun PlayerScreen(
                                     allowContentAccess = false
                                     mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
                                     javaScriptCanOpenWindowsAutomatically = false
-                                    setSupportMultipleWindows(false)
-                                    // Some players refuse the default WebView user agent ("; wv" / "Version/4.0").
-                                    userAgentString = com.cinema.data.CHROME_MOBILE_UA
+                                    // true so that onCreateWindow is called and we can block ad popups
+                                    // (with false, a popup would replace the player page itself).
+                                    setSupportMultipleWindows(true)
                                     databaseEnabled = true
                                     useWideViewPort = true
                                     loadWithOverviewMode = true
                                 }
+
+                                // Clean Chrome UA + no X-Requested-With header (needed for captchas).
+                                makeBrowserLike()
 
                                 CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
 
@@ -265,6 +282,25 @@ fun PlayerScreen(
                                         fullscreenCallback = null
                                         fullscreenView = null
                                     }
+
+                                    // Block popup ads without letting them replace the player page.
+                                    override fun onCreateWindow(
+                                        view: WebView?,
+                                        isDialog: Boolean,
+                                        isUserGesture: Boolean,
+                                        resultMsg: Message?
+                                    ): Boolean {
+                                        status = "Popup blocked"
+                                        return false
+                                    }
+
+                                    override fun onConsoleMessage(message: ConsoleMessage?): Boolean {
+                                        val m = message ?: return true
+                                        if (m.messageLevel() == ConsoleMessage.MessageLevel.ERROR) {
+                                            consoleLine = "JS: ${m.message()}"
+                                        }
+                                        return true
+                                    }
                                 }
 
                                 webViewClient = object : WebViewClient() {
@@ -280,6 +316,7 @@ fun PlayerScreen(
 
                                     override fun onPageFinished(view: WebView?, pageUrl: String?) {
                                         loading = false
+                                        CookieManager.getInstance().flush()
                                         if (error == null) {
                                             status = "Loaded ${Uri.parse(pageUrl ?: "").host.orEmpty()}"
                                         }
@@ -320,14 +357,17 @@ fun PlayerScreen(
                                         status = "SSL error ${sslError?.primaryError}"
                                     }
 
-                                    // Never leave https (blocks intent:// and similar redirects).
+                                    // Only block exotic schemes (intent:, market:, ...). about:, blob:
+                                    // and data: are used internally by captcha / player iframes.
                                     override fun shouldOverrideUrlLoading(
                                         view: WebView?,
                                         request: WebResourceRequest?
                                     ): Boolean {
-                                        val blocked = request?.url?.scheme != "https"
-                                        if (blocked) status = "Blocked redirect: ${request?.url}"
-                                        return blocked
+                                        val scheme = request?.url?.scheme
+                                        val ok = scheme == "https" || scheme == "http" ||
+                                            scheme == "about" || scheme == "blob" || scheme == "data"
+                                        if (!ok) status = "Blocked redirect: ${request?.url}"
+                                        return !ok
                                     }
                                 }
 
