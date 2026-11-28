@@ -231,11 +231,14 @@ fun PlayerScreen(
                                     mediaPlaybackRequiresUserGesture = false
                                     allowFileAccess = false
                                     allowContentAccess = false
-                                    mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+                                    mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
                                     javaScriptCanOpenWindowsAutomatically = false
                                     setSupportMultipleWindows(false)
-                                    // Some players refuse the default WebView user agent ("; wv").
-                                    userAgentString = userAgentString.replace("; wv", "")
+                                    // Some players refuse the default WebView user agent ("; wv" / "Version/4.0").
+                                    userAgentString = com.cinema.data.CHROME_MOBILE_UA
+                                    databaseEnabled = true
+                                    useWideViewPort = true
+                                    loadWithOverviewMode = true
                                 }
 
                                 CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
@@ -380,9 +383,7 @@ fun PlayerScreen(
 
 /**
  * Only ever load https pages whose host is a known player: the fixed VidAPI
- * host, or one of the tmdb-embed-providers hosts. Was previously locked to
- * VidApiPlayer.HOST alone, so every other provider's URL got rejected here
- * with "Invalid player URL" before the WebView ever loaded it.
+ * host, or one of the tmdb-embed-providers hosts.
  */
 private fun isAllowedPlayerUrl(url: String): Boolean {
     val uri = Uri.parse(url)
