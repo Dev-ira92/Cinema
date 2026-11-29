@@ -134,8 +134,27 @@ fun DetailScreen(
         }
     }
 
-    // cinezo/Zendaya uses TMDB numeric IDs, not IMDb tt-prefixed IDs.
-    val watchUrl = remember(item.tmdbId, item.isTv) { Server2.watchUrl(item.tmdbId, item.isTv) }
+    // Season / episode state for TV shows
+    var selectedSeason  by rememberSaveable { mutableStateOf(1) }
+    var selectedEpisode by rememberSaveable { mutableStateOf(1) }
+
+    // Load episode list whenever the season changes (TV only)
+    LaunchedEffect(item.isTv, selectedSeason, state.details) {
+        if (item.isTv && state.details != null) vm.loadSeason(selectedSeason)
+    }
+
+    val maxSeasons = details?.numberOfSeasons?.takeIf { it > 0 } ?: 1
+    val maxEpisodes = state.episodes.size.takeIf { it > 0 }
+        ?: details?.episodeRunTime?.size?.takeIf { it > 0 }
+        ?: 24   // sensible fallback when season data not loaded yet
+
+    // Build the correct Cinezo URL — TV needs season+episode in path
+    val watchUrl = remember(item.tmdbId, item.isTv, selectedSeason, selectedEpisode) {
+        if (item.isTv)
+            Server2.tvUrl(item.tmdbId, selectedSeason, selectedEpisode)
+        else
+            Server2.movieUrl(item.tmdbId)
+    }
 
     val directors = remember(details) {
         if (item.isTv) {
@@ -257,13 +276,113 @@ fun DetailScreen(
             verticalArrangement = Arrangement.spacedBy(20.dp)
         ) {
 
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                val ready = watchUrl != null
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                val ready    = watchUrl != null
                 val preparing = !ready && !lookupDone
+
+                // ── Season / Episode picker (TV only) ──────────────────────
+                if (item.isTv && details != null) {
+                    Row(
+                        modifier              = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment     = Alignment.CenterVertically
+                    ) {
+                        // Season stepper
+                        Column(
+                            modifier          = Modifier.weight(1f),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                "Season",
+                                color = CinemaHint,
+                                style = MaterialTheme.typography.labelSmall
+                            )
+                            Row(
+                                verticalAlignment     = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                StepButton("-") {
+                                    if (selectedSeason > 1) {
+                                        selectedSeason--
+                                        selectedEpisode = 1
+                                    }
+                                }
+                                Text(
+                                    "$selectedSeason",
+                                    color = CinemaText,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                StepButton("+") {
+                                    if (selectedSeason < maxSeasons) {
+                                        selectedSeason++
+                                        selectedEpisode = 1
+                                    }
+                                }
+                            }
+                        }
+
+                        // Episode stepper
+                        Column(
+                            modifier          = Modifier.weight(1f),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                "Episode",
+                                color = CinemaHint,
+                                style = MaterialTheme.typography.labelSmall
+                            )
+                            Row(
+                                verticalAlignment     = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                StepButton("-") {
+                                    if (selectedEpisode > 1) selectedEpisode--
+                                }
+                                Text(
+                                    "$selectedEpisode",
+                                    color = CinemaText,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                StepButton("+") {
+                                    if (selectedEpisode < maxEpisodes) selectedEpisode++
+                                }
+                            }
+                        }
+                    }
+
+                    // Episode name hint when available
+                    state.episodes.getOrNull(selectedEpisode - 1)?.name
+                        ?.takeIf { it.isNotBlank() }
+                        ?.let { epName ->
+                            Text(
+                                epName,
+                                color  = CinemaSecondary,
+                                style  = MaterialTheme.typography.labelMedium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    if (state.episodesLoading) {
+                        CircularProgressIndicator(
+                            modifier    = Modifier.size(16.dp).align(Alignment.CenterHorizontally),
+                            strokeWidth = 2.dp,
+                            color       = CinemaHint
+                        )
+                    }
+                }
+
+                // ── Watch button ───────────────────────────────────────────
                 Button(
                     onClick = {
                         watchUrl?.let { url ->
-                            onPlay(url, item.title)
+                            val epTitle = if (item.isTv)
+                                "${item.title} S${selectedSeason}E${selectedEpisode}"
+                            else item.title
+                            onPlay(url, epTitle)
                         }
                     },
                     enabled  = ready,
@@ -296,6 +415,7 @@ fun DetailScreen(
                         )
                     }
                 }
+
                 when {
                     !ready && lookupDone && apiKey.isBlank() ->
                         Text(
@@ -305,11 +425,6 @@ fun DetailScreen(
                     !ready && lookupDone ->
                         Text(
                             "No player found for this title.",
-                            color = CinemaHint, style = MaterialTheme.typography.labelSmall
-                        )
-                    ready && item.isTv ->
-                        Text(
-                            "Pick the season and episode inside the player.",
                             color = CinemaHint, style = MaterialTheme.typography.labelSmall
                         )
                 }
@@ -562,5 +677,19 @@ private fun DetailKeyCard(message: String, onSave: (String) -> Unit) {
                 contentColor   = CinemaOnPrimary
             )
         ) { Text("Save key", fontWeight = FontWeight.Bold) }
+    }
+}
+
+@Composable
+private fun StepButton(label: String, onClick: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .size(32.dp)
+            .clip(CircleShape)
+            .background(CinemaCard)
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(label, color = CinemaText, fontWeight = FontWeight.Bold)
     }
 }
