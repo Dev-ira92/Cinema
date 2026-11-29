@@ -387,8 +387,12 @@ fun PlayerScreen(
                                         request: WebResourceRequest?,
                                         errorResponse: WebResourceResponse?
                                     ) {
+                                        // Only surface main-frame HTTP errors — sub-resource
+                                        // failures (Cinezo's internal source probes) are
+                                        // expected and not actionable by the user.
+                                        if (request?.isForMainFrame != true) return
                                         val code = errorResponse?.statusCode ?: return
-                                        addProblem("HTTP $code from ${request?.url?.host}${request?.url?.path.orEmpty()}")
+                                        addProblem("HTTP $code from ${request.url?.host}")
                                     }
 
                                     override fun onReceivedSslError(
