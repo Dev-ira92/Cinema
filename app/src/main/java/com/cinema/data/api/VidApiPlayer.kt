@@ -1,27 +1,29 @@
 package com.cinema.data.api
 
 import android.net.Uri
-import com.cinema.data.model.MediaIds
 
 /**
- * The one and only player server (the same one the IMDbPlay extension uses).
- *   movie: /embed/movie/{imdb_id}
- *   tv:    /embed/tv/{imdb_id}?autonext=1   (season/episode are picked inside the player)
- * It only accepts IMDb ids (tt...).
+ * Zendaya / cinezo embed server.
+ *   movie: https://player.cinezo.live/embed/movie/{tmdb_id}
+ *   tv:    https://player.cinezo.live/embed/tv/{tmdb_id}
+ *
+ * Uses TMDB numeric IDs — NOT IMDb tt-prefixed IDs.
+ * The player internally calls proxy.yenime.net with sources=zendaya.
  */
 object Server2 {
 
-    const val HOST = "proxy.garageband.rocks"
+    const val HOST = "player.cinezo.live"
 
     private const val BASE = "https://$HOST/embed"
 
-    fun watchUrl(imdbId: String?, isTv: Boolean): String? {
-        val id = MediaIds.imdbOrNull(imdbId) ?: return null
-        return if (isTv) "$BASE/tv/$id?autonext=1" else "$BASE/movie/$id"
+    /** Build a watch URL from a TMDB numeric id (e.g. "128077"). */
+    fun watchUrl(tmdbId: String?, isTv: Boolean): String? {
+        val id = tmdbId?.filter { it.isDigit() }?.ifBlank { null } ?: return null
+        return if (isTv) "$BASE/tv/$id" else "$BASE/movie/$id"
     }
 
     fun isAllowedUrl(url: String): Boolean {
-        val uri = Uri.parse(url)
-        return uri.scheme == "https" && uri.host == HOST
+        val host = Uri.parse(url).host ?: return false
+        return host == HOST || host == "proxy.yenime.net"
     }
 }
