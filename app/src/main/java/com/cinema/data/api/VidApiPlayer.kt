@@ -3,12 +3,12 @@ package com.cinema.data.api
 import android.net.Uri
 
 /**
- * Zendaya / cinezo embed server.
- *   movie: https://player.cinezo.live/embed/movie/{tmdb_id}
- *   tv:    https://player.cinezo.live/embed/tv/{tmdb_id}
+ * Cinezo embed server.
+ *   فیلم:  https://player.cinezo.live/embed/movie/{tmdbId}
+ *   سریال: https://player.cinezo.live/embed/tv/{tmdbId}/{season}/{episode}
  *
- * Uses TMDB numeric IDs — NOT IMDb tt-prefixed IDs.
- * The player internally calls proxy.yenime.net with sources=zendaya.
+ * برای سریال season و episode اجباری هستن.
+ * از TMDB numeric ID استفاده می‌کنه، نه IMDb tt-prefix.
  */
 object Server2 {
 
@@ -16,14 +16,18 @@ object Server2 {
 
     private const val BASE = "https://$HOST/embed"
 
-    /** Build a watch URL from a TMDB numeric id (e.g. "128077"). */
-    fun watchUrl(tmdbId: String?, isTv: Boolean): String? {
+    fun movieUrl(tmdbId: String?): String? {
         val id = tmdbId?.filter { it.isDigit() }?.ifBlank { null } ?: return null
-        return if (isTv) "$BASE/tv/$id" else "$BASE/movie/$id"
+        return "$BASE/movie/$id"
+    }
+
+    fun tvUrl(tmdbId: String?, season: Int, episode: Int): String? {
+        val id = tmdbId?.filter { it.isDigit() }?.ifBlank { null } ?: return null
+        return "$BASE/tv/$id/$season/$episode"
     }
 
     fun isAllowedUrl(url: String): Boolean {
         val host = Uri.parse(url).host ?: return false
-        return host == HOST || host == "proxy.yenime.net"
+        return host == HOST
     }
 }
