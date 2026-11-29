@@ -100,7 +100,6 @@ fun PlayerScreen(
     var error by remember { mutableStateOf<String?>(null) }
     var status by remember { mutableStateOf("Starting…") }
     var slow by remember { mutableStateOf(false) }
-    var frameLine by remember { mutableStateOf("Waiting for player frame…") }
     val problems = remember { mutableStateListOf<String>() }
     var dnsFailures by remember { mutableStateOf(0) }
     var relaxedSsl by remember { mutableStateOf(false) }
@@ -108,7 +107,6 @@ fun PlayerScreen(
     var fullscreenView by remember { mutableStateOf<View?>(null) }
     var fullscreenCallback by remember { mutableStateOf<WebChromeClient.CustomViewCallback?>(null) }
 
-    // Plain holder (not state): only used from callbacks.
     val webViewHolder = remember { arrayOfNulls<WebView>(1) }
 
     fun exitFullscreen() {
@@ -117,14 +115,10 @@ fun PlayerScreen(
         fullscreenView = null
     }
 
-    // The player is loaded the way the IMDbPlay extension does it: inside an
-    // <iframe> on a page whose origin is imdb.com, so the server sees the same
-    // Referer it was built for.
+    // Load directly — cinezo's embed page handles its own auth internally
     fun loadPlayer(wv: WebView) {
         val u = safeUrl ?: return
-        wv.loadDataWithBaseURL(
-            "https://www.imdb.com/", iframeWrapperHtml(u), "text/html", "utf-8", null
-        )
+        wv.loadUrl(u)
     }
 
     fun addProblem(text: String) {
@@ -139,7 +133,6 @@ fun PlayerScreen(
         loading = true
         slow = false
         status = "Reloading…"
-        frameLine = "Waiting for player frame…"
         problems.clear()
         dnsFailures = 0
         webViewHolder[0]?.let { loadPlayer(it) }
@@ -157,7 +150,6 @@ fun PlayerScreen(
 
     BackHandler(enabled = fullscreenView != null) { exitFullscreen() }
 
-    // Pause the page (and its audio) when the app goes to background.
     DisposableEffect(activity) {
         val owner = activity as? LifecycleOwner
         val observer = LifecycleEventObserver { _, event ->
@@ -171,7 +163,6 @@ fun PlayerScreen(
         onDispose { owner?.lifecycle?.removeObserver(observer) }
     }
 
-    // Landscape + hidden system bars while the page is in fullscreen.
     val isFullscreen = fullscreenView != null
     DisposableEffect(isFullscreen) {
         val act = activity
@@ -201,7 +192,6 @@ fun PlayerScreen(
                 .fillMaxSize()
                 .systemBarsPadding()
         ) {
-            // ── Top bar ──────────────────────────────────────────────────────
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -252,23 +242,15 @@ fun PlayerScreen(
                 }
             }
 
-            // Diagnostics: tells us WHY a black screen happens.
             Text(
-                text = if (slow && loading) {
+                text = if (slow && loading)
                     "Still loading… the player may be unreachable from this network. $status"
-                } else {
-                    status
-                },
+                else
+                    status,
                 color = CinemaHint,
                 style = MaterialTheme.typography.labelSmall,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp)
-            )
-            Text(
-                text = frameLine,
-                color = CinemaHint,
-                style = MaterialTheme.typography.labelSmall,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp)
             )
             problems.forEach { line ->
@@ -289,14 +271,7 @@ fun PlayerScreen(
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 1.dp)
                 )
             }
-            if (relaxedSsl) {
-                Text(
-                    text = "Relaxed SSL is ON for third-party hosts (this session only)",
-                    color = CinemaPrimary,
-                    style = MaterialTheme.typography.labelSmall,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 1.dp)
-                )
-            } else if (problems.any { it.startsWith("SSL") }) {
+            if (!relaxedSsl && problems.any { it.startsWith("SSL") }) {
                 TextButton(
                     onClick = { relaxedSsl = true; reload() },
                     modifier = Modifier.padding(horizontal = 8.dp)
@@ -305,7 +280,6 @@ fun PlayerScreen(
                 }
             }
 
-            // ── Player ───────────────────────────────────────────────────────
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -325,8 +299,6 @@ fun PlayerScreen(
                                     allowContentAccess = false
                                     mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
                                     javaScriptCanOpenWindowsAutomatically = false
-                                    // true so onCreateWindow is called and popup ads can be blocked
-                                    // (with false, a popup would replace the player page itself).
                                     setSupportMultipleWindows(true)
                                     databaseEnabled = true
                                     useWideViewPort = true
@@ -335,9 +307,6 @@ fun PlayerScreen(
 
                                 makeBrowserLike()
 
-                                // Silence console.* inside every frame before the page's own scripts run.
-                                // Some players watch console behaviour to guess "DevTools is open" and
-                                // blank themselves; a WebView with a console listener can trip that.
                                 if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
                                     WebViewCompat.addDocumentStartJavaScript(
                                         this, QUIET_CONSOLE_JS, setOf("*")
@@ -356,10 +325,7 @@ fun PlayerScreen(
                                         view: View?,
                                         callback: WebChromeClient.CustomViewCallback?
                                     ) {
-                                        if (view == null) {
-                                            callback?.onCustomViewHidden()
-                                            return
-                                        }
+                                        if (view == null) { callback?.onCustomViewHidden(); return }
                                         fullscreenCallback = callback
                                         fullscreenView = view
                                     }
@@ -369,7 +335,6 @@ fun PlayerScreen(
                                         fullscreenView = null
                                     }
 
-                                    // Block popup ads without letting them replace the player page.
                                     override fun onCreateWindow(
                                         view: WebView?,
                                         isDialog: Boolean,
@@ -379,23 +344,15 @@ fun PlayerScreen(
                                         status = "Popup blocked"
                                         return false
                                     }
-
-                                    // The wrapper page sets its title when the <iframe> finished loading.
-                                    override fun onReceivedTitle(view: WebView?, title: String?) {
-                                        if (title == "frame-loaded") frameLine = "Player frame loaded"
-                                    }
                                 }
 
                                 webViewClient = object : WebViewClient() {
                                     override fun onPageStarted(
-                                        view: WebView?,
-                                        pageUrl: String?,
-                                        favicon: Bitmap?
+                                        view: WebView?, pageUrl: String?, favicon: Bitmap?
                                     ) {
                                         loading = true
                                         error = null
                                         status = "Opening player…"
-                                        frameLine = "Waiting for player frame…"
                                         problems.clear()
                                         dnsFailures = 0
                                     }
@@ -439,20 +396,19 @@ fun PlayerScreen(
                                         handler: SslErrorHandler?,
                                         sslError: SslError?
                                     ) {
-                                        val host = runCatching { Uri.parse(sslError?.url.orEmpty()).host }
-                                            .getOrNull().orEmpty()
+                                        val host = runCatching {
+                                            Uri.parse(sslError?.url.orEmpty()).host
+                                        }.getOrNull().orEmpty()
                                         val kind = sslErrorName(sslError?.primaryError)
                                         val issuer = sslError?.certificate?.issuedBy?.cName.orEmpty()
 
                                         if (host == Server2.HOST) {
-                                            // The player itself: never bypass.
                                             handler?.cancel()
                                             loading = false
                                             error = "Secure connection to the player failed ($kind)."
                                             status = "SSL error: $kind"
                                             addProblem("SSL $kind for $host (issuer: $issuer)")
                                         } else if (relaxedSsl) {
-                                            // Opt-in, this session only, third-party hosts only.
                                             addProblem("SSL $kind for $host (allowed, issuer: $issuer)")
                                             handler?.proceed()
                                         } else {
@@ -461,7 +417,6 @@ fun PlayerScreen(
                                         }
                                     }
 
-                                    // Only block exotic schemes (intent:, market:, ...).
                                     override fun shouldOverrideUrlLoading(
                                         view: WebView?,
                                         request: WebResourceRequest?
@@ -538,20 +493,20 @@ fun PlayerScreen(
 }
 
 private fun sslErrorName(code: Int?): String = when (code) {
-    SslError.SSL_NOTYETVALID -> "NOT_YET_VALID"
-    SslError.SSL_EXPIRED     -> "EXPIRED"
-    SslError.SSL_IDMISMATCH  -> "HOST_MISMATCH"
-    SslError.SSL_UNTRUSTED   -> "UNTRUSTED"
-    SslError.SSL_DATE_INVALID-> "DATE_INVALID"
-    SslError.SSL_INVALID     -> "INVALID"
-    else                     -> "UNKNOWN($code)"
+    SslError.SSL_NOTYETVALID  -> "NOT_YET_VALID"
+    SslError.SSL_EXPIRED      -> "EXPIRED"
+    SslError.SSL_IDMISMATCH   -> "HOST_MISMATCH"
+    SslError.SSL_UNTRUSTED    -> "UNTRUSTED"
+    SslError.SSL_DATE_INVALID -> "DATE_INVALID"
+    SslError.SSL_INVALID      -> "INVALID"
+    else                      -> "UNKNOWN($code)"
 }
 
 private const val QUIET_CONSOLE_JS =
     "(function(){try{var n=function(){};" +
     "['log','info','warn','error','debug','table','dir','dirxml','trace','clear'," +
     "'group','groupEnd','groupCollapsed','count','time','timeEnd'].forEach(function(k){" +
-    "try{console[k]=n}catch(e){}})}catch(e){}})();"
+    "try{console[k]=n}catch(e){}});}catch(e){}})();"
 
 @Composable
 private fun BarButton(onClick: () -> Unit, content: @Composable () -> Unit) {
@@ -565,23 +520,6 @@ private fun BarButton(onClick: () -> Unit, content: @Composable () -> Unit) {
     ) { content() }
 }
 
-private fun iframeWrapperHtml(src: String): String {
-    val safe = src.replace("\"", "%22")
-    return """<!doctype html><html><head>
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<style>html,body{margin:0;height:100%;background:#000;overflow:hidden}
-iframe{position:absolute;top:0;left:0;width:100%;height:100%;border:0;background:#000}</style>
-</head><body>
-<iframe src="$safe" allow="autoplay *; fullscreen *; encrypted-media *"
- allowfullscreen referrerpolicy="origin" onload="document.title='frame-loaded'"></iframe>
-</body></html>"""
-}
-
-/**
- * Makes the WebView look like normal Chrome to anti-bot / captcha scripts:
- * the real Chromium UA minus the WebView markers, and no
- * "X-Requested-With: <package>" header (the classic WebView giveaway).
- */
 private fun WebView.makeBrowserLike() {
     settings.userAgentString = WebSettings.getDefaultUserAgent(context)
         .replace("; wv", "")
