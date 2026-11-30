@@ -24,6 +24,7 @@ import com.cinema.ui.screens.DetailScreen
 import com.cinema.ui.screens.HomeScreen
 import com.cinema.ui.screens.PersonScreen
 import com.cinema.ui.screens.PlayerScreen
+import com.cinema.ui.screens.SettingsScreen
 import com.cinema.ui.theme.CinemaTheme
 
 class MainActivity : ComponentActivity() {
@@ -38,13 +39,16 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private const val ROUTE_HOME   = "home"
-private const val ROUTE_DETAIL =
+// ── Routes ────────────────────────────────────────────────────────────────────
+
+private const val ROUTE_HOME     = "home"
+private const val ROUTE_SETTINGS = "settings"
+private const val ROUTE_DETAIL   =
     "detail?imdb={imdb}&tmdb={tmdb}&tv={tv}&title={title}" +
     "&year={year}&poster={poster}&rating={rating}&genre={genre}"
-private const val ROUTE_PLAYER = "player?url={url}&title={title}"
-private const val ROUTE_PERSON = "person?id={id}&name={name}"
-private const val ROUTE_ANIME  =
+private const val ROUTE_PLAYER   = "player?url={url}&title={title}"
+private const val ROUTE_PERSON   = "person?id={id}&name={name}"
+private const val ROUTE_ANIME    =
     "anime?id={id}&title={title}&poster={poster}" +
     "&rating={rating}&episodes={episodes}&year={year}"
 
@@ -72,20 +76,30 @@ private fun animeRoute(anime: AnimeItem): String =
 private fun personRoute(id: Int, name: String) =
     "person?id=$id&name=${Uri.encode(name)}"
 
+// ── Navigation ────────────────────────────────────────────────────────────────
+
 @Composable
 fun CinemaNavigation() {
     val navController = rememberNavController()
 
     NavHost(navController = navController, startDestination = ROUTE_HOME) {
 
+        // Home
         composable(ROUTE_HOME) {
             HomeScreen(
-                onMediaClick  = { item  -> navController.navigate(detailRoute(item)) },
-                onAnimeClick  = { anime -> navController.navigate(animeRoute(anime)) },
-                onPersonClick = { id, name -> navController.navigate(personRoute(id, name)) }
+                onMediaClick    = { item  -> navController.navigate(detailRoute(item)) },
+                onAnimeClick    = { anime -> navController.navigate(animeRoute(anime)) },
+                onPersonClick   = { id, name -> navController.navigate(personRoute(id, name)) },
+                onSettingsClick = { navController.navigate(ROUTE_SETTINGS) }
             )
         }
 
+        // Settings
+        composable(ROUTE_SETTINGS) {
+            SettingsScreen(onBack = { navController.popBackStack() })
+        }
+
+        // Movie / TV Detail
         composable(
             route     = ROUTE_DETAIL,
             arguments = listOf(
@@ -124,6 +138,7 @@ fun CinemaNavigation() {
             }
         }
 
+        // Anime Detail
         composable(
             route     = ROUTE_ANIME,
             arguments = listOf(
@@ -153,6 +168,7 @@ fun CinemaNavigation() {
             )
         }
 
+        // Player
         composable(
             route     = ROUTE_PLAYER,
             arguments = listOf(stringArg("url"), stringArg("title"))
@@ -160,10 +176,11 @@ fun CinemaNavigation() {
             PlayerScreen(
                 url   = entry.arguments?.getString("url").orEmpty(),
                 title = entry.arguments?.getString("title").orEmpty(),
-                onBack= { navController.popBackStack() }
+                onBack = { navController.popBackStack() }
             )
         }
 
+        // Person
         composable(
             route     = ROUTE_PERSON,
             arguments = listOf(
