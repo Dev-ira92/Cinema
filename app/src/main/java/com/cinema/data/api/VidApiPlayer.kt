@@ -2,18 +2,9 @@ package com.cinema.data.api
 
 import android.net.Uri
 
-/**
- * Cinezo embed server.
- *   فیلم:  https://player.cinezo.live/embed/movie/{tmdbId}
- *   سریال: https://player.cinezo.live/embed/tv/{tmdbId}/{season}/{episode}
- *
- * برای سریال season و episode اجباری هستن.
- * از TMDB numeric ID استفاده می‌کنه، نه IMDb tt-prefix.
- */
 object Server2 {
 
     const val HOST = "player.cinezo.live"
-
     private const val BASE = "https://$HOST/embed"
 
     fun movieUrl(tmdbId: String?): String? {
@@ -25,6 +16,9 @@ object Server2 {
         val id = tmdbId?.filter { it.isDigit() }?.ifBlank { null } ?: return null
         return "$BASE/tv/$id/$season/$episode"
     }
+
+    fun animeUrl(anilistId: Int, episode: Int, dub: Boolean = false): String =
+        "$BASE/anime/$anilistId/$episode?dub=$dub"
 
     fun isAllowedUrl(url: String): Boolean {
         val host = Uri.parse(url).host ?: return false
