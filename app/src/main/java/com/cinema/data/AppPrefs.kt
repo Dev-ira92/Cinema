@@ -7,43 +7,53 @@ import com.cinema.data.api.TmdbConfig
 object AppPrefs {
 
     data class SubtitleLanguage(val code: String, val label: String)
+    data class ContentLanguage(val code: String, val label: String, val flag: String)
+    data class PlaybackSpeed(val value: Float, val label: String)
 
-    /** Empty code = do not ask the player for subtitles. */
     val subtitleLanguages = listOf(
-        SubtitleLanguage("fa", "Persian"),
+        SubtitleLanguage("fa", "فارسی"),
         SubtitleLanguage("en", "English"),
-        SubtitleLanguage("ar", "Arabic"),
-        SubtitleLanguage("tr", "Turkish"),
-        SubtitleLanguage("", "Off")
+        SubtitleLanguage("ar", "عربی"),
+        SubtitleLanguage("tr", "Türkçe"),
+        SubtitleLanguage("", "خاموش")
     )
 
-    private const val FILE = "cinema_prefs"
-    private const val KEY_SUBTITLE_LANG = "subtitle_lang"
-    private const val KEY_TMDB = "tmdb_key"
-    private const val KEY_PROVIDER = "player_provider"
+    val contentLanguages = listOf(
+        ContentLanguage("fa-IR", "فارسی", "🇮🇷"),
+        ContentLanguage("en-US", "English", "🇺🇸"),
+        ContentLanguage("ar",    "عربی",    "🇸🇦"),
+        ContentLanguage("tr-TR", "Türkçe",  "🇹🇷"),
+        ContentLanguage("fr-FR", "Français","🇫🇷"),
+        ContentLanguage("de-DE", "Deutsch", "🇩🇪"),
+        ContentLanguage("hi-IN", "हिन्दी",   "🇮🇳"),
+    )
 
-    /** Built-in player, kept separate from the tmdb-embed-providers list below. */
+    val playbackSpeeds = listOf(
+        PlaybackSpeed(0.5f, "0.5×"),
+        PlaybackSpeed(0.75f, "0.75×"),
+        PlaybackSpeed(1.0f, "عادی"),
+        PlaybackSpeed(1.25f, "1.25×"),
+        PlaybackSpeed(1.5f, "1.5×"),
+        PlaybackSpeed(2.0f, "2×"),
+    )
+
     const val PROVIDER_VIDAPI = "vidapi"
+
+    private const val FILE                 = "cinema_prefs"
+    private const val KEY_TMDB             = "tmdb_key"
+    private const val KEY_PROVIDER         = "player_provider"
+    private const val KEY_SUBTITLE_LANG    = "subtitle_lang"
+    private const val KEY_CONTENT_LANG     = "content_lang"
+    private const val KEY_PLAYBACK_SPEED   = "playback_speed"
+    private const val KEY_AUTO_PLAY        = "auto_play"
+    private const val KEY_SKIP_INTRO       = "skip_intro"
+    private const val KEY_GESTURE_SEEK     = "gesture_seek"
+    private const val KEY_SEEK_SECONDS     = "seek_seconds"
 
     private fun prefs(context: Context) =
         context.applicationContext.getSharedPreferences(FILE, Context.MODE_PRIVATE)
 
-    fun subtitleLang(context: Context): String =
-        prefs(context).getString(KEY_SUBTITLE_LANG, "fa") ?: "fa"
-
-    fun setSubtitleLang(context: Context, code: String) {
-        prefs(context).edit().putString(KEY_SUBTITLE_LANG, code).apply()
-    }
-
-    /** Last-selected player source id: PROVIDER_VIDAPI or an EmbedProviders id. */
-    fun playerProvider(context: Context): String =
-        prefs(context).getString(KEY_PROVIDER, PROVIDER_VIDAPI) ?: PROVIDER_VIDAPI
-
-    fun setPlayerProvider(context: Context, id: String) {
-        prefs(context).edit().putString(KEY_PROVIDER, id).apply()
-    }
-
-    /** User-entered key wins; otherwise the build-time default is used. */
+    // ── TMDB ──────────────────────────────────────────────────────────────
     fun tmdbKey(context: Context): String =
         prefs(context).getString(KEY_TMDB, "")?.takeIf { it.isNotBlank() }
             ?: BuildConfig.TMDB_DEFAULT_KEY
@@ -52,5 +62,69 @@ object AppPrefs {
         val clean = key.trim()
         prefs(context).edit().putString(KEY_TMDB, clean).apply()
         TmdbConfig.key = clean.ifBlank { BuildConfig.TMDB_DEFAULT_KEY }
+    }
+
+    // ── Player provider ───────────────────────────────────────────────────
+    fun playerProvider(context: Context): String =
+        prefs(context).getString(KEY_PROVIDER, PROVIDER_VIDAPI) ?: PROVIDER_VIDAPI
+
+    fun setPlayerProvider(context: Context, id: String) {
+        prefs(context).edit().putString(KEY_PROVIDER, id).apply()
+    }
+
+    // ── Subtitle language ─────────────────────────────────────────────────
+    fun subtitleLang(context: Context): String =
+        prefs(context).getString(KEY_SUBTITLE_LANG, "fa") ?: "fa"
+
+    fun setSubtitleLang(context: Context, code: String) {
+        prefs(context).edit().putString(KEY_SUBTITLE_LANG, code).apply()
+    }
+
+    // ── Content language ──────────────────────────────────────────────────
+    fun contentLang(context: Context): String =
+        prefs(context).getString(KEY_CONTENT_LANG, "fa-IR") ?: "fa-IR"
+
+    fun setContentLang(context: Context, code: String) {
+        prefs(context).edit().putString(KEY_CONTENT_LANG, code).apply()
+    }
+
+    // ── Playback speed ────────────────────────────────────────────────────
+    fun playbackSpeed(context: Context): Float =
+        prefs(context).getFloat(KEY_PLAYBACK_SPEED, 1.0f)
+
+    fun setPlaybackSpeed(context: Context, speed: Float) {
+        prefs(context).edit().putFloat(KEY_PLAYBACK_SPEED, speed).apply()
+    }
+
+    // ── Auto-play ─────────────────────────────────────────────────────────
+    fun autoPlay(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_AUTO_PLAY, false)
+
+    fun setAutoPlay(context: Context, v: Boolean) {
+        prefs(context).edit().putBoolean(KEY_AUTO_PLAY, v).apply()
+    }
+
+    // ── Skip intro ────────────────────────────────────────────────────────
+    fun skipIntro(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_SKIP_INTRO, false)
+
+    fun setSkipIntro(context: Context, v: Boolean) {
+        prefs(context).edit().putBoolean(KEY_SKIP_INTRO, v).apply()
+    }
+
+    // ── Gesture seek ─────────────────────────────────────────────────────
+    fun gestureSeek(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_GESTURE_SEEK, true)
+
+    fun setGestureSeek(context: Context, v: Boolean) {
+        prefs(context).edit().putBoolean(KEY_GESTURE_SEEK, v).apply()
+    }
+
+    // ── Seek seconds ──────────────────────────────────────────────────────
+    fun seekSeconds(context: Context): Int =
+        prefs(context).getInt(KEY_SEEK_SECONDS, 10)
+
+    fun setSeekSeconds(context: Context, v: Int) {
+        prefs(context).edit().putInt(KEY_SEEK_SECONDS, v).apply()
     }
 }
