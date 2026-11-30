@@ -1,8 +1,8 @@
 package com.cinema.ui.screens
 
+import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.DownloadManager
-import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
@@ -14,6 +14,7 @@ import android.os.Environment
 import android.os.Message
 import android.view.View
 import android.view.ViewGroup
+import android.webkit.CookieManager
 import android.webkit.SslErrorHandler
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
@@ -92,8 +93,9 @@ import com.cinema.ui.theme.CinemaOnPrimary
 import com.cinema.ui.theme.CinemaPrimary
 import com.cinema.ui.theme.CinemaRed
 import com.cinema.ui.theme.CinemaText
-import android.webkit.CookieManager
 import kotlinx.coroutines.delay
+
+// ── External players ──────────────────────────────────────────────────────────
 
 private data class ExtPlayer(val pkg: String, val label: String)
 
@@ -106,65 +108,69 @@ private val EXT_PLAYERS = listOf(
 )
 
 private fun Context.installedExtPlayer(): ExtPlayer? =
-    EXT_PLAYERS.firstOrNull { player ->
-        runCatching { packageManager.getPackageInfo(player.pkg, 0); true }.getOrElse { false }
+    EXT_PLAYERS.firstOrNull { p ->
+        runCatching { packageManager.getPackageInfo(p.pkg, 0); true }.getOrElse { false }
     }
 
-private fun Context.openInExtPlayer(videoUrl: String, title: String, pkg: String): Boolean =
+private fun Context.openInExtPlayer(url: String, title: String, pkg: String): Boolean =
     runCatching {
-        val intent = Intent(Intent.ACTION_VIEW).apply {
-            setDataAndType(Uri.parse(videoUrl), "video/*")
+        startActivity(Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(Uri.parse(url), "video/*")
             setPackage(pkg)
             putExtra("title", title)
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        }
-        startActivity(intent)
+        })
         true
     }.getOrElse { false }
 
-private fun Context.openWithChooser(videoUrl: String): Boolean =
+private fun Context.openWithChooser(url: String): Boolean =
     runCatching {
-        val intent = Intent(Intent.ACTION_VIEW).apply {
-            setDataAndType(Uri.parse(videoUrl), "video/*")
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        }
-        startActivity(Intent.createChooser(intent, "باز کردن با"))
+        startActivity(
+            Intent.createChooser(
+                Intent(Intent.ACTION_VIEW).apply {
+                    setDataAndType(Uri.parse(url), "video/*")
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }, "باز کردن با"
+            )
+        )
         true
     }.getOrElse { false }
 
 private fun Context.enqueueDownload(url: String, fileName: String) {
     val dm = getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
-    val req = DownloadManager.Request(Uri.parse(url)).apply {
-        setTitle(fileName)
-        setDescription("در حال دانلود…")
-        setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
-        setDestinationInExternalPublicDir(Environment.DIRECTORY_MOVIES, "$fileName.mp4")
-        addRequestHeader("User-Agent", "Mozilla/5.0 (Linux; Android 14) Cinema/1.0")
-    }
-    dm.enqueue(req)
+    dm.enqueue(
+        DownloadManager.Request(Uri.parse(url)).apply {
+            setTitle(fileName)
+            setDescription("در حال دانلود…")
+            setNotificationVisibility(
+                DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED
+            )
+            setDestinationInExternalPublicDir(
+                Environment.DIRECTORY_MOVIES, "$fileName.mp4"
+            )
+            addRequestHeader(
+                "User-Agent", "Mozilla/5.0 (Linux; Android 14) Cinema/1.0"
+            )
+        }
+    )
 }
 
-private fun isDirectVideoUrl(url: String): Boolean {
-    val lower = url.lowercase()
-    return lower.contains(".m3u8") || lower.contains(".mp4") ||
-        lower.contains(".mkv")  || lower.contains(".ts?")  ||
-        lower.contains("/manifest") || lower.contains("/playlist")
+private fun isDirectVideo(url: String): Boolean {
+    val l = url.lowercase()
+    return l.contains(".m3u8") || l.contains(".mp4") ||
+        l.contains(".mkv")  || l.contains(".ts?")  ||
+        l.contains("/manifest") || l.contains("/playlist")
 }
 
-private fun sslErrorName(code: Int?): String = when (code) {
-    android.net.http.SslError.SSL_EXPIRED    -> "EXPIRED"
-    android.net.http.SslError.SSL_IDMISMATCH -> "HOST_MISMATCH"
-    android.net.http.SslError.SSL_UNTRUSTED  -> "UNTRUSTED"
-    android.net.http.SslError.SSL_INVALID    -> "INVALID"
-    else                                     -> "SSL_$code"
+private fun Context.findActivity(): Activity? {
+    var c: Context = this
+    while (c is ContextWrapper) { if (c is Activity) return c; c = c.baseContext }
+    return null
 }
 
-private const val QUIET_CONSOLE_JS =
-    "(function(){try{var n=function(){};" +
-    "['log','info','warn','error','debug'].forEach(function(k){" +
-    "try{console[k]=n}catch(e){}});}" +
-    "catch(e){}})();"
+// ── PlayerScreen ──────────────────────────────────────────────────────────────
 
+@SuppressLint("SetJavaScriptEnabled")
 @Composable
 fun PlayerScreen(
     url   : String,
@@ -184,20 +190,20 @@ fun PlayerScreen(
     var interceptedVideoUrl by remember { mutableStateOf<String?>(null) }
     var fullscreenView      by remember { mutableStateOf<View?>(null) }
     var fullscreenCallback  by remember { mutableStateOf<WebChromeClient.CustomViewCallback?>(null) }
-    val webViewHolder       = remember { arrayOfNulls<WebView>(1) }
 
-    fun addProblem(text: String) {
-        if (text !in problems) { problems.add(text); if (problems.size > 4) problems.removeAt(0) }
+    // WebView instance kept outside AndroidView for lifecycle control
+    val webView = remember {
+        mutableStateOf<WebView?>(null)
     }
 
     fun reload() {
         error = null; loading = true; slow = false
-        status = "در حال بارگذاری مجدد…"
         problems.clear(); interceptedVideoUrl = null
-        webViewHolder[0]?.let { it.loadUrl(safeUrl ?: return) }
+        status = "در حال بارگذاری مجدد…"
+        webView.value?.loadUrl(safeUrl ?: return)
     }
 
-    fun tryOpenExternal(videoUrl: String) {
+    fun tryExt(videoUrl: String) {
         val pkg = extPlayer?.pkg
         val ok = if (pkg != null) context.openInExtPlayer(videoUrl, title, pkg)
                  else context.openWithChooser(videoUrl)
@@ -206,7 +212,7 @@ fun PlayerScreen(
 
     LaunchedEffect(safeUrl) {
         if (safeUrl == null) { loading = false; error = "آدرس پلیر معتبر نیست." }
-        else { delay(20_000); if (loading) slow = true }
+        else { delay(18_000); if (loading) slow = true }
     }
 
     BackHandler(enabled = fullscreenView != null) {
@@ -214,31 +220,42 @@ fun PlayerScreen(
         fullscreenCallback = null; fullscreenView = null
     }
 
-    DisposableEffect(activity) {
+    // Lifecycle pause/resume
+    DisposableEffect(Unit) {
         val owner = activity as? LifecycleOwner
-        val obs = LifecycleEventObserver { _, event ->
-            when (event) {
-                Lifecycle.Event.ON_PAUSE  -> webViewHolder[0]?.onPause()
-                Lifecycle.Event.ON_RESUME -> webViewHolder[0]?.onResume()
+        val obs = LifecycleEventObserver { _, e ->
+            when (e) {
+                Lifecycle.Event.ON_PAUSE  -> webView.value?.onPause()
+                Lifecycle.Event.ON_RESUME -> webView.value?.onResume()
                 else -> Unit
             }
         }
         owner?.lifecycle?.addObserver(obs)
-        onDispose { owner?.lifecycle?.removeObserver(obs) }
+        onDispose {
+            owner?.lifecycle?.removeObserver(obs)
+            webView.value?.let {
+                it.stopLoading()
+                it.loadUrl("about:blank")
+                it.destroy()
+            }
+            webView.value = null
+        }
     }
 
-    val isFullscreen = fullscreenView != null
-    DisposableEffect(isFullscreen) {
+    // Fullscreen orientation
+    val isFs = fullscreenView != null
+    DisposableEffect(isFs) {
         val act = activity
-        if (isFullscreen && act != null) {
+        if (isFs && act != null) {
             act.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-            val ctrl = WindowCompat.getInsetsController(act.window, act.window.decorView)
-            ctrl.systemBarsBehavior =
-                WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-            ctrl.hide(WindowInsetsCompat.Type.systemBars())
+            WindowCompat.getInsetsController(act.window, act.window.decorView).apply {
+                systemBarsBehavior =
+                    WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                hide(WindowInsetsCompat.Type.systemBars())
+            }
         }
         onDispose {
-            if (isFullscreen && act != null) {
+            if (isFs && act != null) {
                 act.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
                 WindowCompat.getInsetsController(act.window, act.window.decorView)
                     .show(WindowInsetsCompat.Type.systemBars())
@@ -256,6 +273,7 @@ fun PlayerScreen(
                 .fillMaxSize()
                 .systemBarsPadding()
         ) {
+
             // ── Top bar ───────────────────────────────────────────────────
             Row(
                 modifier = Modifier
@@ -264,7 +282,7 @@ fun PlayerScreen(
                 verticalAlignment     = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                BarButton(onClick = onBack) {
+                BarBtn(onClick = onBack) {
                     Icon(Icons.AutoMirrored.Filled.ArrowBack, "برگشت",
                         tint = CinemaText, modifier = Modifier.size(20.dp))
                 }
@@ -276,14 +294,18 @@ fun PlayerScreen(
                         style = MaterialTheme.typography.titleMedium,
                         maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
-                BarButton(onClick = { reload() }) {
+                BarBtn(onClick = { reload() }) {
                     Icon(Icons.Default.Refresh, "بارگذاری مجدد",
                         tint = CinemaText, modifier = Modifier.size(20.dp))
                 }
-                BarButton(onClick = {
-                    if (safeUrl != null) try {
-                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(safeUrl)))
-                    } catch (_: ActivityNotFoundException) {}
+                BarBtn(onClick = {
+                    safeUrl?.let {
+                        runCatching {
+                            context.startActivity(
+                                Intent(Intent.ACTION_VIEW, Uri.parse(it))
+                            )
+                        }
+                    }
                 }) {
                     Icon(Icons.AutoMirrored.Filled.OpenInNew, "مرورگر",
                         tint = CinemaText, modifier = Modifier.size(20.dp))
@@ -291,15 +313,23 @@ fun PlayerScreen(
             }
 
             // ── Status ────────────────────────────────────────────────────
-            Text(
-                text = if (slow && loading)
-                    "بارگذاری طولانی است — ممکن است به VPN نیاز باشد."
-                else status,
-                color = CinemaHint,
-                style = MaterialTheme.typography.labelSmall,
-                maxLines = 2, overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp)
-            )
+            if (slow && loading) {
+                Text(
+                    "بارگذاری طولانی است — ممکن است به VPN نیاز باشد.",
+                    color = CinemaHint,
+                    style = MaterialTheme.typography.labelSmall,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp)
+                )
+            } else {
+                Text(
+                    status,
+                    color = CinemaHint,
+                    style = MaterialTheme.typography.labelSmall,
+                    maxLines = 1,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp)
+                )
+            }
+
             problems.forEach { line ->
                 Text(line, color = CinemaRed,
                     style = MaterialTheme.typography.labelSmall,
@@ -307,57 +337,51 @@ fun PlayerScreen(
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 1.dp))
             }
 
-            // ── Intercepted video bar ─────────────────────────────────────
-            interceptedVideoUrl?.let { vid ->
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(CinemaElevated)
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment     = Alignment.CenterVertically
-                ) {
-                    Text("لینک ویدیو یافت شد", color = CinemaText,
-                        style = MaterialTheme.typography.labelSmall,
-                        modifier = Modifier.weight(1f))
-                    SmallActionButton(Icons.Default.PlayArrow,
-                        extPlayer?.label ?: "پلیر") { tryOpenExternal(vid) }
-                    SmallActionButton(Icons.Default.Download, "دانلود") {
+            // ── Action bar (intercepted video OR always-visible buttons) ──
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(CinemaElevated)
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment     = Alignment.CenterVertically
+            ) {
+                // External player button
+                if (extPlayer != null && safeUrl != null) {
+                    ActionBtn(
+                        icon  = Icons.Default.PlayArrow,
+                        label = extPlayer.label
+                    ) {
+                        val vid = interceptedVideoUrl ?: safeUrl
+                        context.openInExtPlayer(vid, title, extPlayer.pkg)
+                    }
+                }
+
+                // Download button — only when we have a direct video link
+                interceptedVideoUrl?.let { vid ->
+                    ActionBtn(
+                        icon  = Icons.Default.Download,
+                        label = "دانلود"
+                    ) {
                         context.enqueueDownload(vid, title)
                         status = "دانلود شروع شد."
                     }
                 }
-            }
 
-            // ── External player fallback buttons ──────────────────────────
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 2.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                if (extPlayer != null && safeUrl != null) {
-                    TextButton(onClick = {
-                        context.openInExtPlayer(safeUrl, title, extPlayer.pkg)
-                    }) {
-                        Icon(Icons.Default.PlayArrow, null, tint = CinemaPrimary,
-                            modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("باز با ${extPlayer.label}", color = CinemaPrimary,
-                            style = MaterialTheme.typography.labelSmall)
-                    }
-                }
+                Spacer(Modifier.weight(1f))
+
+                // Browser shortcut
                 if (safeUrl != null) {
                     TextButton(onClick = {
-                        try {
+                        runCatching {
                             context.startActivity(
                                 Intent(Intent.ACTION_VIEW, Uri.parse(safeUrl))
                                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                             )
-                        } catch (_: Exception) {}
+                        }
                     }) {
-                        Icon(Icons.AutoMirrored.Filled.OpenInNew, null, tint = CinemaHint,
-                            modifier = Modifier.size(16.dp))
+                        Icon(Icons.AutoMirrored.Filled.OpenInNew, null,
+                            tint = CinemaHint, modifier = Modifier.size(14.dp))
                         Spacer(Modifier.width(4.dp))
                         Text("مرورگر", color = CinemaHint,
                             style = MaterialTheme.typography.labelSmall)
@@ -374,9 +398,14 @@ fun PlayerScreen(
                 if (safeUrl != null) {
                     AndroidView(
                         factory = { ctx ->
-                            WebView(ctx).apply {
-                                setBackgroundColor(0xFF000000.toInt())
-                                settings.apply {
+                            WebView(ctx).also { wv ->
+
+                                // ★ Hardware acceleration — مهم‌ترین تنظیم برای ویدیو
+                                wv.setLayerType(View.LAYER_TYPE_HARDWARE, null)
+
+                                wv.setBackgroundColor(0xFF000000.toInt())
+
+                                wv.settings.apply {
                                     javaScriptEnabled                = true
                                     domStorageEnabled                = true
                                     mediaPlaybackRequiresUserGesture = false
@@ -389,52 +418,64 @@ fun PlayerScreen(
                                     databaseEnabled      = true
                                     useWideViewPort      = true
                                     loadWithOverviewMode = true
+                                    // ★ Cache برای سرعت بیشتر
+                                    cacheMode = WebSettings.LOAD_DEFAULT
                                 }
-                                makeBrowserLike()
+
+                                wv.makeBrowserLike()
+
                                 if (WebViewFeature.isFeatureSupported(
                                         WebViewFeature.DOCUMENT_START_SCRIPT)) {
                                     WebViewCompat.addDocumentStartJavaScript(
-                                        this, QUIET_CONSOLE_JS, setOf("*"))
+                                        wv, QUIET_JS, setOf("*"))
                                 }
-                                CookieManager.getInstance()
-                                    .setAcceptThirdPartyCookies(this, true)
 
-                                webChromeClient = object : WebChromeClient() {
+                                CookieManager.getInstance().apply {
+                                    setAcceptCookie(true)
+                                    setAcceptThirdPartyCookies(wv, true)
+                                }
+
+                                wv.webChromeClient = object : WebChromeClient() {
                                     override fun onProgressChanged(
-                                        view: WebView?, newProgress: Int) {
-                                        if (error == null) status = "بارگذاری $newProgress%"
-                                        if (newProgress >= 90) loading = false
+                                        view: WebView?, p: Int) {
+                                        if (error == null) status = "بارگذاری $p%"
+                                        if (p >= 90) loading = false
                                     }
+
                                     override fun onShowCustomView(
                                         view: View?,
-                                        callback: WebChromeClient.CustomViewCallback?) {
-                                        if (view == null) {
-                                            callback?.onCustomViewHidden(); return }
-                                        fullscreenCallback = callback
+                                        cb: WebChromeClient.CustomViewCallback?) {
+                                        if (view == null) { cb?.onCustomViewHidden(); return }
+                                        fullscreenCallback = cb
                                         fullscreenView     = view
                                     }
+
                                     override fun onHideCustomView() {
-                                        fullscreenCallback = null; fullscreenView = null
+                                        fullscreenCallback = null
+                                        fullscreenView     = null
                                     }
+
                                     override fun onCreateWindow(
                                         view: WebView?, isDialog: Boolean,
-                                        isUserGesture: Boolean, resultMsg: Message?
-                                    ): Boolean { status = "پاپ‌آپ مسدود شد"; return false }
+                                        isUserGesture: Boolean,
+                                        resultMsg: Message?): Boolean = false
                                 }
 
-                                webViewClient = object : WebViewClient() {
+                                wv.webViewClient = object : WebViewClient() {
                                     override fun onPageStarted(
-                                        view: WebView?, pageUrl: String?, favicon: Bitmap?) {
+                                        view: WebView?, u: String?, fav: Bitmap?) {
                                         loading = true; error = null
-                                        status = "در حال باز کردن پخش کننده…"
                                         problems.clear()
+                                        status = "در حال باز کردن پخش کننده…"
                                     }
+
                                     override fun onPageFinished(
-                                        view: WebView?, pageUrl: String?) {
+                                        view: WebView?, u: String?) {
                                         loading = false
                                         CookieManager.getInstance().flush()
                                         if (error == null) status = "پخش کننده آماده است"
                                     }
+
                                     override fun onReceivedError(
                                         view: WebView?,
                                         request: WebResourceRequest?,
@@ -445,61 +486,62 @@ fun PlayerScreen(
                                             status = "خطا: ${err?.description}"
                                         }
                                     }
+
                                     override fun onReceivedHttpError(
                                         view: WebView?,
                                         request: WebResourceRequest?,
-                                        errorResponse: WebResourceResponse?) {
+                                        resp: WebResourceResponse?) {
+                                        // فقط main-frame خطا نشون بده
                                         if (request?.isForMainFrame != true) return
-                                        val code = errorResponse?.statusCode ?: return
-                                        addProblem("HTTP $code از ${request.url?.host}")
+                                        val code = resp?.statusCode ?: return
+                                        val msg = "HTTP $code از ${request.url?.host}"
+                                        if (msg !in problems) problems.add(msg)
                                     }
+
                                     override fun onReceivedSslError(
                                         view: WebView?,
                                         handler: SslErrorHandler?,
-                                        sslError: SslError?) {
-                                        val host = runCatching {
-                                            Uri.parse(sslError?.url.orEmpty()).host
-                                        }.getOrNull().orEmpty()
-                                        if (host == Server2.HOST) {
-                                            handler?.cancel()
+                                        e: SslError?) {
+                                        // SSL خطا — cancel کن
+                                        handler?.cancel()
+                                        if (e?.url?.contains(Server2.HOST) == true) {
                                             loading = false
                                             error = "خطای SSL در اتصال به پخش کننده."
-                                        } else {
-                                            handler?.cancel()
                                         }
                                     }
+
                                     override fun shouldOverrideUrlLoading(
                                         view: WebView?,
                                         request: WebResourceRequest?): Boolean {
                                         val reqUrl = request?.url?.toString() ?: return true
                                         val scheme = request.url?.scheme
-                                        if (isDirectVideoUrl(reqUrl)) {
+
+                                        if (isDirectVideo(reqUrl)) {
                                             interceptedVideoUrl = reqUrl
                                             status = "لینک ویدیو یافت شد"
                                             return true
                                         }
-                                        val ok = scheme == "https" || scheme == "http" ||
-                                            scheme == "about" || scheme == "blob" ||
-                                            scheme == "data"
-                                        if (!ok) status = "ریدایرکت مسدود شد"
-                                        return !ok
+
+                                        return when (scheme) {
+                                            "https", "http",
+                                            "about", "blob", "data" -> false
+                                            else -> {
+                                                status = "ریدایرکت مسدود شد"
+                                                true
+                                            }
+                                        }
                                     }
                                 }
 
-                                webViewHolder[0] = this
-                                loadUrl(safeUrl)
+                                webView.value = wv
+                                wv.loadUrl(safeUrl)
                             }
-                        },
-                        onRelease = { wv ->
-                            webViewHolder[0] = null
-                            wv.stopLoading()
-                            wv.loadUrl("about:blank")
-                            wv.destroy()
                         },
                         modifier = Modifier.fillMaxSize()
                     )
                 }
 
+                // Loading overlay
                 if (loading && error == null) {
                     Column(
                         modifier = Modifier.align(Alignment.Center),
@@ -512,6 +554,7 @@ fun PlayerScreen(
                     }
                 }
 
+                // Error overlay
                 error?.let { msg ->
                     Column(
                         modifier = Modifier
@@ -528,12 +571,16 @@ fun PlayerScreen(
                                     containerColor = CinemaPrimary,
                                     contentColor   = CinemaOnPrimary)
                             ) { Text("تلاش مجدد", fontWeight = FontWeight.Bold) }
+
                             if (safeUrl != null) {
                                 Button(
                                     onClick = {
-                                        try { context.startActivity(
-                                            Intent(Intent.ACTION_VIEW, Uri.parse(safeUrl)))
-                                        } catch (_: Exception) {}
+                                        runCatching {
+                                            context.startActivity(
+                                                Intent(Intent.ACTION_VIEW,
+                                                    Uri.parse(safeUrl))
+                                            )
+                                        }
                                     },
                                     colors = ButtonDefaults.buttonColors(
                                         containerColor = CinemaCard,
@@ -546,10 +593,14 @@ fun PlayerScreen(
             }
         }
 
-        fullscreenView?.let { view ->
-            key(view) {
+        // Fullscreen overlay
+        fullscreenView?.let { fsView ->
+            key(fsView) {
                 AndroidView(
-                    factory = { (view.parent as? ViewGroup)?.removeView(view); view },
+                    factory = {
+                        (fsView.parent as? ViewGroup)?.removeView(fsView)
+                        fsView
+                    },
                     modifier = Modifier
                         .fillMaxSize()
                         .background(Color.Black)
@@ -559,8 +610,10 @@ fun PlayerScreen(
     }
 }
 
+// ── UI helpers ────────────────────────────────────────────────────────────────
+
 @Composable
-private fun BarButton(onClick: () -> Unit, content: @Composable () -> Unit) {
+private fun BarBtn(onClick: () -> Unit, content: @Composable () -> Unit) {
     Box(
         modifier = Modifier
             .size(40.dp)
@@ -572,36 +625,38 @@ private fun BarButton(onClick: () -> Unit, content: @Composable () -> Unit) {
 }
 
 @Composable
-private fun SmallActionButton(icon: ImageVector, label: String, onClick: () -> Unit) {
+private fun ActionBtn(icon: ImageVector, label: String, onClick: () -> Unit) {
     Button(
-        onClick = onClick,
-        shape   = RoundedCornerShape(20.dp),
-        colors  = ButtonDefaults.buttonColors(
+        onClick  = onClick,
+        shape    = RoundedCornerShape(20.dp),
+        colors   = ButtonDefaults.buttonColors(
             containerColor = CinemaPrimary,
             contentColor   = CinemaOnPrimary),
-        modifier = Modifier.height(32.dp)
+        modifier = Modifier.height(34.dp)
     ) {
         Icon(icon, null, modifier = Modifier.size(14.dp))
         Spacer(Modifier.width(4.dp))
-        Text(label, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+        Text(label, style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.Bold)
     }
 }
+
+// ── WebView helpers ───────────────────────────────────────────────────────────
 
 private fun WebView.makeBrowserLike() {
     settings.userAgentString = WebSettings.getDefaultUserAgent(context)
         .replace("; wv", "")
         .replace(" Version/4.0", "")
         .replace(Regex(" Build/[^;)]+"), "")
-    if (WebViewFeature.isFeatureSupported(WebViewFeature.REQUESTED_WITH_HEADER_ALLOW_LIST)) {
-        WebSettingsCompat.setRequestedWithHeaderOriginAllowList(settings, emptySet())
+    if (WebViewFeature.isFeatureSupported(
+            WebViewFeature.REQUESTED_WITH_HEADER_ALLOW_LIST)) {
+        WebSettingsCompat.setRequestedWithHeaderOriginAllowList(
+            settings, emptySet())
     }
 }
 
-private fun Context.findActivity(): Activity? {
-    var current: Context = this
-    while (current is ContextWrapper) {
-        if (current is Activity) return current
-        current = current.baseContext
-    }
-    return null
-}
+private const val QUIET_JS =
+    "(function(){try{var n=function(){};" +
+    "['log','info','warn','error','debug'].forEach(function(k){" +
+    "try{console[k]=n}catch(e){}});}" +
+    "catch(e){}})();"
