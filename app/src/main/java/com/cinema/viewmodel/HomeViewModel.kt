@@ -7,7 +7,8 @@ import com.cinema.data.api.ImdbSuggestApi
 import com.cinema.data.api.PersonItem
 import com.cinema.data.api.TmdbApi
 import com.cinema.data.api.TmdbConfig
-import com.cinema.data.api.toMediaItem as tmdbToMediaItem
+import com.cinema.data.api.TmdbHit
+import com.cinema.data.api.toMediaItem
 import com.cinema.data.api.toPersonItem
 import com.cinema.data.api.VidApiClient
 import com.cinema.data.model.AnimeItem
@@ -55,30 +56,29 @@ data class FeedState(
     val loading    : Boolean         = false,
     val error      : String?         = null
 ) {
-    val endReached: Boolean
-        get() = totalPages > 0 && page >= totalPages
+    val endReached: Boolean get() = totalPages > 0 && page >= totalPages
 }
 
 data class AnimeFeedState(
-    val items   : List<AnimeItem> = emptyList(),
-    val page    : Int             = 0,
-    val loading : Boolean         = false,
-    val error   : String?         = null,
-    val endReached : Boolean      = false
+    val items      : List<AnimeItem> = emptyList(),
+    val page       : Int             = 0,
+    val loading    : Boolean         = false,
+    val error      : String?         = null,
+    val endReached : Boolean         = false
 )
 
 data class HomeUiState(
-    val tab       : HomeTab           = HomeTab.MOVIES,
-    val genre     : String?           = null,
-    val movies    : FeedState         = FeedState(),
-    val tv        : FeedState         = FeedState(),
-    val anime     : AnimeFeedState    = AnimeFeedState(),
-    val query     : String            = "",
-    val searching : Boolean           = false,
-    val results   : List<MediaItem>   = emptyList(),
-    val animeResults : List<AnimeItem>= emptyList(),
-    val people    : List<PersonItem>  = emptyList(),
-    val searchError: String?          = null
+    val tab          : HomeTab           = HomeTab.MOVIES,
+    val genre        : String?           = null,
+    val movies       : FeedState         = FeedState(),
+    val tv           : FeedState         = FeedState(),
+    val anime        : AnimeFeedState    = AnimeFeedState(),
+    val query        : String            = "",
+    val searching    : Boolean           = false,
+    val results      : List<MediaItem>   = emptyList(),
+    val animeResults : List<AnimeItem>   = emptyList(),
+    val people       : List<PersonItem>  = emptyList(),
+    val searchError  : String?           = null
 )
 
 class HomeViewModel : ViewModel() {
@@ -119,7 +119,7 @@ class HomeViewModel : ViewModel() {
                     HomeTab.ANIME  -> throw IllegalStateException()
                 }
                 val rawItems = response.items.orEmpty()
-                val mapped = rawItems.mapNotNull { it.toMediaItem(isTv = tab == HomeTab.TV) }
+                val mapped   = rawItems.mapNotNull { it.toMediaItem(isTv = tab == HomeTab.TV) }
                 updateFeed(tab) { current ->
                     current.copy(
                         items      = (current.items + mapped).distinctBy { it.key },
@@ -185,14 +185,14 @@ class HomeViewModel : ViewModel() {
             _state.update { it.copy(searching = true) }
             delay(400)
             try {
-                val tab = _state.value.tab
-                if (tab == HomeTab.ANIME) {
+                if (_state.value.tab == HomeTab.ANIME) {
                     val items = AniListApi.search(query)
                     _state.update {
                         it.copy(
                             searching    = false,
                             animeResults = items,
-                            searchError  = if (items.isEmpty()) "نتیجه‌ای برای «$query» یافت نشد." else null
+                            searchError  = if (items.isEmpty())
+                                "نتیجه‌ای برای «$query» یافت نشد." else null
                         )
                     }
                 } else {
@@ -232,7 +232,7 @@ class HomeViewModel : ViewModel() {
         return try {
             val hits   = TmdbApi.service.searchMulti(query, "en-US", 1, false).results.orEmpty()
             val people = hits.mapNotNull { it.toPersonItem() }.take(12)
-            val titles = hits.mapNotNull { it.tmdbToMediaItem() }
+            val titles = hits.mapNotNull { (it as? TmdbHit)?.toMediaItem() }
             people to titles
         } catch (e: CancellationException) {
             throw e
@@ -253,9 +253,9 @@ class HomeViewModel : ViewModel() {
 
     private fun Throwable.toUserMessage(): String = when (this) {
         is HttpException -> when (code()) {
-            429          -> "درخواست‌ها زیاد است. لطفاً بعداً امتحان کنید."
-            in 500..599  -> "سرور موقتاً در دسترس نیست."
-            else         -> "درخواست ناموفق بود (HTTP ${code()})."
+            429         -> "درخواست‌ها زیاد است. بعداً امتحان کنید."
+            in 500..599 -> "سرور موقتاً در دسترس نیست."
+            else        -> "درخواست ناموفق (HTTP ${code()})."
         }
         is IOException -> "خطای شبکه. اتصال اینترنت را بررسی کنید."
         else           -> "مشکلی پیش آمد."
