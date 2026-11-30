@@ -17,7 +17,9 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.cinema.data.AppPrefs
 import com.cinema.data.api.TmdbConfig
+import com.cinema.data.model.AnimeItem
 import com.cinema.data.model.MediaItem
+import com.cinema.ui.screens.AnimeDetailScreen
 import com.cinema.ui.screens.DetailScreen
 import com.cinema.ui.screens.HomeScreen
 import com.cinema.ui.screens.PersonScreen
@@ -32,21 +34,19 @@ class MainActivity : ComponentActivity() {
             statusBarStyle     = SystemBarStyle.dark(Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT)
         )
-        setContent {
-            CinemaTheme { CinemaNavigation() }
-        }
+        setContent { CinemaTheme { CinemaNavigation() } }
     }
 }
 
-private const val ROUTE_HOME    = "home"
-private const val ROUTE_DETAIL  =
+private const val ROUTE_HOME   = "home"
+private const val ROUTE_DETAIL =
     "detail?imdb={imdb}&tmdb={tmdb}&tv={tv}&title={title}" +
     "&year={year}&poster={poster}&rating={rating}&genre={genre}"
-private const val ROUTE_PLAYER  = "player?url={url}&title={title}"
-private const val ROUTE_PERSON  = "person?id={id}&name={name}"
-
-private fun personRoute(id: Int, name: String) =
-    "person?id=$id&name=${Uri.encode(name)}"
+private const val ROUTE_PLAYER = "player?url={url}&title={title}"
+private const val ROUTE_PERSON = "person?id={id}&name={name}"
+private const val ROUTE_ANIME  =
+    "anime?id={id}&title={title}&poster={poster}" +
+    "&rating={rating}&episodes={episodes}&year={year}"
 
 private fun stringArg(name: String): NamedNavArgument =
     navArgument(name) { type = NavType.StringType; defaultValue = "" }
@@ -61,21 +61,31 @@ private fun detailRoute(item: MediaItem): String =
     "&rating=${Uri.encode(item.rating)}" +
     "&genre=${Uri.encode(item.genre)}"
 
+private fun animeRoute(anime: AnimeItem): String =
+    "anime?id=${anime.anilistId}" +
+    "&title=${Uri.encode(anime.title)}" +
+    "&poster=${Uri.encode(anime.posterUrl.orEmpty())}" +
+    "&rating=${Uri.encode(anime.rating)}" +
+    "&episodes=${anime.episodes}" +
+    "&year=${Uri.encode(anime.year)}"
+
+private fun personRoute(id: Int, name: String) =
+    "person?id=$id&name=${Uri.encode(name)}"
+
 @Composable
 fun CinemaNavigation() {
     val navController = rememberNavController()
 
     NavHost(navController = navController, startDestination = ROUTE_HOME) {
 
-        // ── Home ──────────────────────────────────────────────────────────────
         composable(ROUTE_HOME) {
             HomeScreen(
-                onMediaClick  = { item -> navController.navigate(detailRoute(item)) },
+                onMediaClick  = { item  -> navController.navigate(detailRoute(item)) },
+                onAnimeClick  = { anime -> navController.navigate(animeRoute(anime)) },
                 onPersonClick = { id, name -> navController.navigate(personRoute(id, name)) }
             )
         }
 
-        // ── Detail ────────────────────────────────────────────────────────────
         composable(
             route     = ROUTE_DETAIL,
             arguments = listOf(
@@ -87,32 +97,62 @@ fun CinemaNavigation() {
         ) { entry ->
             val args = entry.arguments
             val item = MediaItem(
-                imdbId   = args?.getString("imdb")?.ifBlank { null },
-                tmdbId   = args?.getString("tmdb")?.ifBlank { null },
-                title    = args?.getString("title").orEmpty(),
-                year     = args?.getString("year").orEmpty(),
-                posterUrl= args?.getString("poster")?.ifBlank { null },
-                rating   = args?.getString("rating").orEmpty(),
-                genre    = args?.getString("genre").orEmpty(),
-                isTv     = args?.getBoolean("tv") ?: false
+                imdbId    = args?.getString("imdb")?.ifBlank { null },
+                tmdbId    = args?.getString("tmdb")?.ifBlank { null },
+                title     = args?.getString("title").orEmpty(),
+                year      = args?.getString("year").orEmpty(),
+                posterUrl = args?.getString("poster")?.ifBlank { null },
+                rating    = args?.getString("rating").orEmpty(),
+                genre     = args?.getString("genre").orEmpty(),
+                isTv      = args?.getBoolean("tv") ?: false
             )
             if (item.embedId == null) {
                 LaunchedEffect(Unit) { navController.popBackStack() }
             } else {
                 DetailScreen(
-                    item           = item,
-                    onBack         = { navController.popBackStack() },
-                    onPlay         = { url, title ->
+                    item          = item,
+                    onBack        = { navController.popBackStack() },
+                    onPlay        = { url, title ->
                         navController.navigate(
                             "player?url=${Uri.encode(url)}&title=${Uri.encode(title)}"
                         )
                     },
-                    onPersonClick  = { id, name -> navController.navigate(personRoute(id, name)) }
+                    onPersonClick = { id, name ->
+                        navController.navigate(personRoute(id, name))
+                    }
                 )
             }
         }
 
-        // ── Player (Server 2) ─────────────────────────────────────────────────
+        composable(
+            route     = ROUTE_ANIME,
+            arguments = listOf(
+                navArgument("id")       { type = NavType.IntType; defaultValue = 0 },
+                stringArg("title"), stringArg("poster"), stringArg("rating"),
+                navArgument("episodes") { type = NavType.IntType; defaultValue = 0 },
+                stringArg("year")
+            )
+        ) { entry ->
+            val args  = entry.arguments
+            val anime = AnimeItem(
+                anilistId = args?.getInt("id") ?: 0,
+                title     = args?.getString("title").orEmpty(),
+                posterUrl = args?.getString("poster")?.ifBlank { null },
+                rating    = args?.getString("rating").orEmpty(),
+                episodes  = args?.getInt("episodes") ?: 0,
+                year      = args?.getString("year").orEmpty()
+            )
+            AnimeDetailScreen(
+                anime  = anime,
+                onBack = { navController.popBackStack() },
+                onPlay = { url, title ->
+                    navController.navigate(
+                        "player?url=${Uri.encode(url)}&title=${Uri.encode(title)}"
+                    )
+                }
+            )
+        }
+
         composable(
             route     = ROUTE_PLAYER,
             arguments = listOf(stringArg("url"), stringArg("title"))
@@ -124,7 +164,6 @@ fun CinemaNavigation() {
             )
         }
 
-        // ── Person ────────────────────────────────────────────────────────────
         composable(
             route     = ROUTE_PERSON,
             arguments = listOf(
