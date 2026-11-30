@@ -70,6 +70,7 @@ fun AnimeDetailScreen(
             .verticalScroll(rememberScrollState())
     ) {
 
+        // ── Hero ─────────────────────────────────────────────────────────
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -85,16 +86,20 @@ fun AnimeDetailScreen(
                 )
             }
 
+            // gradient
             Box(
-                Modifier.fillMaxSize().background(
-                    Brush.verticalGradient(
-                        0.0f to Color(0x55000000),
-                        0.6f to CinemaBackground.copy(alpha = 0.8f),
-                        1.0f to CinemaBackground
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            0.0f to Color(0x55000000),
+                            0.6f to CinemaBackground.copy(alpha = 0.8f),
+                            1.0f to CinemaBackground
+                        )
                     )
-                )
             )
 
+            // back button
             Box(
                 modifier = Modifier
                     .statusBarsPadding()
@@ -106,9 +111,14 @@ fun AnimeDetailScreen(
                     .align(Alignment.TopStart),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, "برگشت", tint = CinemaText)
+                Icon(
+                    imageVector        = Icons.AutoMirrored.Filled.ArrowBack,
+                    contentDescription = "برگشت",
+                    tint               = CinemaText
+                )
             }
 
+            // title block
             Column(
                 modifier = Modifier
                     .align(Alignment.BottomStart)
@@ -116,12 +126,14 @@ fun AnimeDetailScreen(
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Text(
-                    "ANIME",
+                    text  = "ANIME",
                     color = CinemaPrimary,
-                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold)
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontWeight = FontWeight.Bold
+                    )
                 )
                 Text(
-                    anime.title,
+                    text     = anime.title,
                     color    = CinemaText,
                     style    = MaterialTheme.typography.headlineMedium,
                     maxLines = 3,
@@ -129,18 +141,28 @@ fun AnimeDetailScreen(
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     if (anime.year.isNotBlank())
-                        Text(anime.year, color = CinemaHint,
-                            style = MaterialTheme.typography.labelMedium)
+                        Text(
+                            text  = anime.year,
+                            color = CinemaHint,
+                            style = MaterialTheme.typography.labelMedium
+                        )
                     if (anime.episodes > 0)
-                        Text("${anime.episodes} قسمت", color = CinemaHint,
-                            style = MaterialTheme.typography.labelMedium)
+                        Text(
+                            text  = "${anime.episodes} قسمت",
+                            color = CinemaHint,
+                            style = MaterialTheme.typography.labelMedium
+                        )
                     if (anime.rating.isNotBlank())
-                        Text("★ ${anime.rating}", color = CinemaHint,
-                            style = MaterialTheme.typography.labelMedium)
+                        Text(
+                            text  = "★ ${anime.rating}",
+                            color = CinemaHint,
+                            style = MaterialTheme.typography.labelMedium
+                        )
                 }
             }
         }
 
+        // ── Controls ──────────────────────────────────────────────────────
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -149,40 +171,54 @@ fun AnimeDetailScreen(
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
 
+            // Episode + Dub row
             Row(
                 modifier              = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment     = Alignment.CenterVertically
             ) {
+
+                // Episode stepper
                 Column(
                     modifier            = Modifier.weight(1f),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    Text("قسمت", color = CinemaHint,
-                        style = MaterialTheme.typography.labelSmall)
+                    Text(
+                        text  = "قسمت",
+                        color = CinemaHint,
+                        style = MaterialTheme.typography.labelSmall
+                    )
                     Row(
                         verticalAlignment     = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        StepButton("−") { if (selectedEpisode > 1) selectedEpisode-- }
+                        AnimeStepButton("−") {
+                            if (selectedEpisode > 1) selectedEpisode--
+                        }
                         Text(
-                            "$selectedEpisode",
+                            text       = "$selectedEpisode",
                             color      = CinemaText,
                             style      = MaterialTheme.typography.headlineSmall,
                             fontWeight = FontWeight.Bold
                         )
-                        StepButton("+") { if (selectedEpisode < maxEpisodes) selectedEpisode++ }
+                        AnimeStepButton("+") {
+                            if (selectedEpisode < maxEpisodes) selectedEpisode++
+                        }
                     }
                 }
 
+                // Dub switch
                 Column(
                     modifier            = Modifier.weight(1f),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    Text("دوبله انگلیسی", color = CinemaHint,
-                        style = MaterialTheme.typography.labelSmall)
+                    Text(
+                        text  = "دوبله انگلیسی",
+                        color = CinemaHint,
+                        style = MaterialTheme.typography.labelSmall
+                    )
                     Switch(
                         checked         = dubEnabled,
                         onCheckedChange = { dubEnabled = it },
@@ -196,10 +232,15 @@ fun AnimeDetailScreen(
                 }
             }
 
+            // Watch button
             Button(
                 onClick = {
-                    val watchUrl = Server2.animeUrl(anime.anilistId, selectedEpisode, dubEnabled)
-                    val label    = "${anime.title} قسمت $selectedEpisode" +
+                    val watchUrl = Server2.animeUrl(
+                        anilistId = anime.anilistId,
+                        episode   = selectedEpisode,
+                        dub       = dubEnabled
+                    )
+                    val label = "${anime.title} قسمت $selectedEpisode" +
                         if (dubEnabled) " (دوبله)" else ""
                     onPlay(watchUrl, label)
                 },
@@ -212,10 +253,13 @@ fun AnimeDetailScreen(
                     .fillMaxWidth()
                     .height(56.dp)
             ) {
-                Icon(Icons.Default.PlayArrow, null)
+                Icon(
+                    imageVector        = Icons.Default.PlayArrow,
+                    contentDescription = null
+                )
                 Spacer(Modifier.width(8.dp))
                 Text(
-                    "تماشا — قسمت $selectedEpisode",
+                    text       = "تماشا — قسمت $selectedEpisode",
                     fontWeight = FontWeight.Bold,
                     style      = MaterialTheme.typography.titleMedium
                 )
@@ -223,5 +267,25 @@ fun AnimeDetailScreen(
 
             Spacer(Modifier.height(8.dp))
         }
+    }
+}
+
+// ── Step button ───────────────────────────────────────────────────────────────
+
+@Composable
+private fun AnimeStepButton(label: String, onClick: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .size(36.dp)
+            .clip(CircleShape)
+            .background(CinemaCard)
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text       = label,
+            color      = CinemaText,
+            fontWeight = FontWeight.Bold
+        )
     }
 }
