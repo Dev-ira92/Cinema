@@ -15,11 +15,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -61,7 +63,6 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import coil.compose.AsyncImage
 import com.cinema.data.AppPrefs
-import com.cinema.data.api.Server2
 import com.cinema.data.model.AnimeItem
 import com.cinema.data.model.MediaItem
 import com.cinema.ui.theme.CinemaBackground
@@ -87,7 +88,7 @@ fun HomeScreen(
     vm           : HomeViewModel = viewModel()
 ) {
     val context = LocalContext.current
-    val state by vm.state.collectAsState()
+    val state   by vm.state.collectAsState()
     val searchActive = state.query.trim().length >= 2
 
     var showKeyDialog by remember { mutableStateOf(false) }
@@ -110,7 +111,6 @@ fun HomeScreen(
             .background(CinemaBackground)
             .systemBarsPadding()
     ) {
-        // ── Header ───────────────────────────────────────────────────────
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -128,7 +128,6 @@ fun HomeScreen(
             }
         }
 
-        // ── Search box ───────────────────────────────────────────────────
         OutlinedTextField(
             value         = state.query,
             onValueChange = vm::onQueryChanged,
@@ -142,19 +141,21 @@ fun HomeScreen(
             },
             leadingIcon  = { Icon(Icons.Default.Search, contentDescription = null) },
             trailingIcon = if (state.query.isNotEmpty()) {
-                { IconButton(onClick = vm::clearSearch) {
-                    Icon(Icons.Default.Close, contentDescription = "پاک کردن")
-                }}
+                {
+                    IconButton(onClick = vm::clearSearch) {
+                        Icon(Icons.Default.Close, contentDescription = "پاک کردن")
+                    }
+                }
             } else null,
             colors = OutlinedTextFieldDefaults.colors(
-                focusedTextColor          = CinemaText,
-                unfocusedTextColor        = CinemaText,
-                focusedBorderColor        = CinemaPrimary,
-                unfocusedBorderColor      = CinemaHint,
-                cursorColor               = CinemaPrimary,
-                focusedLeadingIconColor   = CinemaMuted,
-                unfocusedLeadingIconColor = CinemaMuted,
-                focusedTrailingIconColor  = CinemaMuted,
+                focusedTextColor           = CinemaText,
+                unfocusedTextColor         = CinemaText,
+                focusedBorderColor         = CinemaPrimary,
+                unfocusedBorderColor       = CinemaHint,
+                cursorColor                = CinemaPrimary,
+                focusedLeadingIconColor    = CinemaMuted,
+                unfocusedLeadingIconColor  = CinemaMuted,
+                focusedTrailingIconColor   = CinemaMuted,
                 unfocusedTrailingIconColor = CinemaMuted
             ),
             modifier = Modifier
@@ -163,12 +164,9 @@ fun HomeScreen(
         )
 
         if (searchActive) {
-            // ── Search results ───────────────────────────────────────────
             if (state.tab == HomeTab.ANIME) {
-                // Anime search results
-                val animeRes = state.animeResults
                 AnimeGrid(
-                    list       = animeRes,
+                    list       = state.animeResults,
                     loading    = state.searching,
                     error      = state.searchError,
                     emptyText  = "",
@@ -177,7 +175,6 @@ fun HomeScreen(
                     onClick    = onAnimeClick
                 )
             } else {
-                // Movies / TV search results
                 if (state.people.isNotEmpty()) {
                     Text(
                         text     = "افراد",
@@ -185,11 +182,11 @@ fun HomeScreen(
                         style    = MaterialTheme.typography.titleMedium,
                         modifier = Modifier.padding(start = 16.dp, top = 12.dp, bottom = 6.dp)
                     )
-                    androidx.compose.foundation.lazy.LazyRow(
-                        contentPadding       = PaddingValues(horizontal = 12.dp),
+                    LazyRow(
+                        contentPadding        = PaddingValues(horizontal = 12.dp),
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        lazyItems(state.people) { person ->
+                        items(state.people) { person ->
                             PersonAvatar(
                                 photoUrl = person.photoUrl,
                                 name     = person.name,
@@ -211,7 +208,6 @@ fun HomeScreen(
                 )
             }
         } else {
-            // ── Tabs ─────────────────────────────────────────────────────
             TabRow(
                 selectedTabIndex = state.tab.ordinal,
                 containerColor   = Color.Transparent,
@@ -235,7 +231,6 @@ fun HomeScreen(
             }
 
             if (state.tab == HomeTab.ANIME) {
-                // ── Anime feed ───────────────────────────────────────────
                 key(HomeTab.ANIME) {
                     AnimeGrid(
                         list       = state.anime.items,
@@ -248,7 +243,6 @@ fun HomeScreen(
                     )
                 }
             } else {
-                // ── Movies / TV feed ─────────────────────────────────────
                 val feed = if (state.tab == HomeTab.MOVIES) state.movies else state.tv
 
                 GenreRow(selected = state.genre, onSelect = vm::selectGenre)
@@ -271,7 +265,8 @@ fun HomeScreen(
                         emptyText  = if (chip == null) "چیزی برای نمایش نیست."
                                      else "عنوانی در این ژانر یافت نشد.",
                         onLoadMore = {
-                            if (chip == null || feed.page < MAX_FILTER_PAGES) vm.loadNext(state.tab)
+                            if (chip == null || feed.page < MAX_FILTER_PAGES)
+                                vm.loadNext(state.tab)
                         },
                         onRetry    = { vm.loadNext(state.tab) },
                         onClick    = onMediaClick
@@ -281,8 +276,6 @@ fun HomeScreen(
         }
     }
 }
-
-// ── Anime grid ────────────────────────────────────────────────────────────────
 
 @Composable
 internal fun AnimeGrid(
@@ -307,16 +300,47 @@ internal fun AnimeGrid(
     }
 
     LazyVerticalGrid(
-        state                = gridState,
-        columns              = GridCells.Adaptive(110.dp),
-        contentPadding       = PaddingValues(12.dp),
+        state                 = gridState,
+        columns               = GridCells.Adaptive(110.dp),
+        contentPadding        = PaddingValues(12.dp),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
-        verticalArrangement  = Arrangement.spacedBy(14.dp),
-        modifier             = Modifier.fillMaxSize()
+        verticalArrangement   = Arrangement.spacedBy(14.dp),
+        modifier              = Modifier.fillMaxSize()
     ) {
         items(list, key = { it.key }) { anime ->
-            AnimeCard(anime = anime, onClick = onClick)
+            Column(modifier = Modifier.clickable { onClick(anime) }) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .aspectRatio(2f / 3f)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(CinemaCard)
+                ) {
+                    if (anime.posterUrl != null) {
+                        AsyncImage(
+                            model              = anime.posterUrl,
+                            contentDescription = anime.title,
+                            contentScale       = ContentScale.Crop,
+                            modifier           = Modifier.fillMaxSize()
+                        )
+                    } else {
+                        Text(anime.title.take(1), color = CinemaMuted,
+                            style    = MaterialTheme.typography.headlineMedium,
+                            modifier = Modifier.align(Alignment.Center))
+                    }
+                }
+                Text(anime.title, color = CinemaText,
+                    style    = MaterialTheme.typography.bodyMedium,
+                    maxLines = 2, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(top = 6.dp))
+                if (anime.subtitleLine.isNotEmpty()) {
+                    Text(anime.subtitleLine, color = CinemaMuted,
+                        style    = MaterialTheme.typography.bodySmall,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
         }
+
         if (loading) {
             item(span = { GridItemSpan(maxLineSpan) }) {
                 Box(Modifier.fillMaxWidth().padding(16.dp), Alignment.Center) {
@@ -326,7 +350,10 @@ internal fun AnimeGrid(
         }
         if (error != null) {
             item(span = { GridItemSpan(maxLineSpan) }) {
-                Column(Modifier.fillMaxWidth().padding(16.dp), Alignment.CenterHorizontally) {
+                Column(
+                    modifier            = Modifier.fillMaxWidth().padding(16.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
                     Text(error, color = CinemaRed, textAlign = TextAlign.Center)
                     if (onRetry != null) TextButton(onClick = onRetry) { Text("تلاش مجدد") }
                 }
@@ -340,43 +367,6 @@ internal fun AnimeGrid(
         }
     }
 }
-
-@Composable
-private fun AnimeCard(anime: AnimeItem, onClick: (AnimeItem) -> Unit) {
-    Column(modifier = Modifier.clickable { onClick(anime) }) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .aspectRatio(2f / 3f)
-                .clip(RoundedCornerShape(10.dp))
-                .background(CinemaCard)
-        ) {
-            if (anime.posterUrl != null) {
-                AsyncImage(
-                    model              = anime.posterUrl,
-                    contentDescription = anime.title,
-                    contentScale       = ContentScale.Crop,
-                    modifier           = Modifier.fillMaxSize()
-                )
-            } else {
-                Text(anime.title.take(1), color = CinemaMuted,
-                    style = MaterialTheme.typography.headlineMedium,
-                    modifier = Modifier.align(Alignment.Center))
-            }
-        }
-        Text(anime.title, color = CinemaText,
-            style = MaterialTheme.typography.bodyMedium,
-            maxLines = 2, overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(top = 6.dp))
-        if (anime.subtitleLine.isNotEmpty()) {
-            Text(anime.subtitleLine, color = CinemaMuted,
-                style = MaterialTheme.typography.bodySmall,
-                maxLines = 1, overflow = TextOverflow.Ellipsis)
-        }
-    }
-}
-
-// ── Movies / TV grid ──────────────────────────────────────────────────────────
 
 @Composable
 internal fun PosterGrid(
@@ -402,12 +392,12 @@ internal fun PosterGrid(
     }
 
     LazyVerticalGrid(
-        state                = gridState,
-        columns              = GridCells.Adaptive(110.dp),
-        contentPadding       = PaddingValues(12.dp),
+        state                 = gridState,
+        columns               = GridCells.Adaptive(110.dp),
+        contentPadding        = PaddingValues(12.dp),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
-        verticalArrangement  = Arrangement.spacedBy(14.dp),
-        modifier             = Modifier.fillMaxSize()
+        verticalArrangement   = Arrangement.spacedBy(14.dp),
+        modifier              = Modifier.fillMaxSize()
     ) {
         items(list, key = { it.key }) { item ->
             PosterCard(item = item, onClick = onClick)
@@ -421,7 +411,10 @@ internal fun PosterGrid(
         }
         if (error != null) {
             item(span = { GridItemSpan(maxLineSpan) }) {
-                Column(Modifier.fillMaxWidth().padding(16.dp), Alignment.CenterHorizontally) {
+                Column(
+                    modifier            = Modifier.fillMaxWidth().padding(16.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
                     Text(error, color = CinemaRed, textAlign = TextAlign.Center)
                     if (onRetry != null) TextButton(onClick = onRetry) { Text("تلاش مجدد") }
                 }
@@ -455,17 +448,17 @@ internal fun PosterCard(item: MediaItem, onClick: (MediaItem) -> Unit) {
                 )
             } else {
                 Text(item.title.take(1), color = CinemaMuted,
-                    style = MaterialTheme.typography.headlineMedium,
+                    style    = MaterialTheme.typography.headlineMedium,
                     modifier = Modifier.align(Alignment.Center))
             }
         }
         Text(item.title, color = CinemaText,
-            style = MaterialTheme.typography.bodyMedium,
+            style    = MaterialTheme.typography.bodyMedium,
             maxLines = 2, overflow = TextOverflow.Ellipsis,
             modifier = Modifier.padding(top = 6.dp))
         if (item.subtitleLine.isNotEmpty()) {
             Text(item.subtitleLine, color = CinemaMuted,
-                style = MaterialTheme.typography.bodySmall,
+                style    = MaterialTheme.typography.bodySmall,
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
@@ -483,21 +476,29 @@ internal fun PersonAvatar(
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Box(
-            modifier = Modifier.size(72.dp).clip(CircleShape).background(CinemaCard)
+            modifier = Modifier
+                .size(72.dp)
+                .clip(CircleShape)
+                .background(CinemaCard)
         ) {
             if (photoUrl != null) {
                 AsyncImage(model = photoUrl, contentDescription = name,
                     contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
             } else {
-                Text(name.take(1), color = CinemaMuted, modifier = Modifier.align(Alignment.Center))
+                Text(name.take(1), color = CinemaMuted,
+                    modifier = Modifier.align(Alignment.Center))
             }
         }
-        Text(name, color = CinemaText, style = MaterialTheme.typography.labelMedium,
-            textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(top = 4.dp))
+        Text(name, color = CinemaText,
+            style     = MaterialTheme.typography.labelMedium,
+            textAlign = TextAlign.Center,
+            maxLines  = 2, overflow = TextOverflow.Ellipsis,
+            modifier  = Modifier.padding(top = 4.dp))
         if (subtitle.isNotBlank()) {
-            Text(subtitle, color = CinemaHint, style = MaterialTheme.typography.labelSmall,
-                textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(subtitle, color = CinemaHint,
+                style     = MaterialTheme.typography.labelSmall,
+                textAlign = TextAlign.Center,
+                maxLines  = 2, overflow = TextOverflow.Ellipsis)
         }
     }
 }
@@ -524,9 +525,9 @@ private fun GenreChipItem(label: String, selected: Boolean, onClick: () -> Unit)
         onClick  = onClick,
         label    = { Text(label) },
         colors   = FilterChipDefaults.filterChipColors(
-            labelColor              = CinemaMuted,
-            selectedContainerColor  = CinemaPrimary,
-            selectedLabelColor      = CinemaText
+            labelColor             = CinemaMuted,
+            selectedContainerColor = CinemaPrimary,
+            selectedLabelColor     = CinemaText
         )
     )
 }
@@ -547,8 +548,7 @@ private fun TmdbKeyDialog(
         text   = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
-                    "کلید رایگان TMDB را وارد کنید (themoviedb.org → Settings → API). " +
-                    "ممکن است در بعضی کشورها به VPN نیاز داشته باشد.",
+                    "کلید رایگان TMDB را وارد کنید (themoviedb.org → Settings → API).",
                     style = MaterialTheme.typography.bodySmall
                 )
                 OutlinedTextField(
@@ -557,11 +557,11 @@ private fun TmdbKeyDialog(
                     singleLine    = true,
                     placeholder   = { Text("API key", color = CinemaHint) },
                     colors        = OutlinedTextFieldDefaults.colors(
-                        focusedTextColor      = CinemaText,
-                        unfocusedTextColor    = CinemaText,
-                        focusedBorderColor    = CinemaPrimary,
-                        unfocusedBorderColor  = CinemaHint,
-                        cursorColor           = CinemaPrimary
+                        focusedTextColor     = CinemaText,
+                        unfocusedTextColor   = CinemaText,
+                        focusedBorderColor   = CinemaPrimary,
+                        unfocusedBorderColor = CinemaHint,
+                        cursorColor          = CinemaPrimary
                     ),
                     modifier = Modifier.fillMaxWidth()
                 )
