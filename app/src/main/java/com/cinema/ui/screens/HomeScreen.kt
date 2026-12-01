@@ -29,7 +29,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -48,21 +47,17 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import coil.compose.AsyncImage
-import com.cinema.data.AppPrefs
 import com.cinema.data.model.AnimeItem
 import com.cinema.data.model.MediaItem
 import com.cinema.ui.theme.CinemaBackground
@@ -72,7 +67,6 @@ import com.cinema.ui.theme.CinemaMuted
 import com.cinema.ui.theme.CinemaPrimary
 import com.cinema.ui.theme.CinemaPrimaryLight
 import com.cinema.ui.theme.CinemaRed
-import com.cinema.ui.theme.CinemaSurface
 import com.cinema.ui.theme.CinemaText
 import com.cinema.viewmodel.Genres
 import com.cinema.viewmodel.HomeTab
@@ -82,28 +76,14 @@ private const val MAX_FILTER_PAGES = 30
 
 @Composable
 fun HomeScreen(
-    onMediaClick : (MediaItem) -> Unit,
-    onAnimeClick : (AnimeItem) -> Unit,
-    onPersonClick: (id: Int, name: String) -> Unit,
-    vm           : HomeViewModel = viewModel()
+    onMediaClick    : (MediaItem) -> Unit,
+    onAnimeClick    : (AnimeItem) -> Unit,
+    onPersonClick   : (id: Int, name: String) -> Unit,
+    onSettingsClick : () -> Unit,
+    vm              : HomeViewModel = viewModel()
 ) {
-    val context = LocalContext.current
-    val state   by vm.state.collectAsState()
+    val state        by vm.state.collectAsState()
     val searchActive = state.query.trim().length >= 2
-
-    var showKeyDialog by remember { mutableStateOf(false) }
-
-    if (showKeyDialog) {
-        TmdbKeyDialog(
-            current   = AppPrefs.tmdbKey(context),
-            onDismiss = { showKeyDialog = false },
-            onSave    = { key ->
-                AppPrefs.setTmdbKey(context, key)
-                showKeyDialog = false
-                vm.onQueryChanged(state.query)
-            }
-        )
-    }
 
     Column(
         modifier = Modifier
@@ -111,6 +91,8 @@ fun HomeScreen(
             .background(CinemaBackground)
             .systemBarsPadding()
     ) {
+
+        // ── Header ───────────────────────────────────────────────────────
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -123,11 +105,13 @@ fun HomeScreen(
                 style    = MaterialTheme.typography.headlineMedium,
                 modifier = Modifier.weight(1f)
             )
-            IconButton(onClick = { showKeyDialog = true }) {
-                Icon(Icons.Default.Settings, contentDescription = "TMDB key", tint = CinemaMuted)
+            IconButton(onClick = onSettingsClick) {
+                Icon(Icons.Default.Settings, contentDescription = "تنظیمات",
+                    tint = CinemaMuted)
             }
         }
 
+        // ── Search box ───────────────────────────────────────────────────
         OutlinedTextField(
             value         = state.query,
             onValueChange = vm::onQueryChanged,
@@ -164,6 +148,8 @@ fun HomeScreen(
         )
 
         if (searchActive) {
+
+            // ── Anime search ──────────────────────────────────────────────
             if (state.tab == HomeTab.ANIME) {
                 AnimeGrid(
                     list       = state.animeResults,
@@ -175,12 +161,15 @@ fun HomeScreen(
                     onClick    = onAnimeClick
                 )
             } else {
+
+                // ── People row ────────────────────────────────────────────
                 if (state.people.isNotEmpty()) {
                     Text(
                         text     = "افراد",
                         color    = CinemaText,
                         style    = MaterialTheme.typography.titleMedium,
-                        modifier = Modifier.padding(start = 16.dp, top = 12.dp, bottom = 6.dp)
+                        modifier = Modifier.padding(
+                            start = 16.dp, top = 12.dp, bottom = 6.dp)
                     )
                     LazyRow(
                         contentPadding        = PaddingValues(horizontal = 12.dp),
@@ -196,6 +185,8 @@ fun HomeScreen(
                         }
                     }
                 }
+
+                // ── Media search results ──────────────────────────────────
                 PosterGrid(
                     list       = state.results,
                     loadKey    = state.results.size,
@@ -207,7 +198,10 @@ fun HomeScreen(
                     onClick    = onMediaClick
                 )
             }
+
         } else {
+
+            // ── Tabs ──────────────────────────────────────────────────────
             TabRow(
                 selectedTabIndex = state.tab.ordinal,
                 containerColor   = Color.Transparent,
@@ -231,6 +225,8 @@ fun HomeScreen(
             }
 
             if (state.tab == HomeTab.ANIME) {
+
+                // ── Anime feed ────────────────────────────────────────────
                 key(HomeTab.ANIME) {
                     AnimeGrid(
                         list       = state.anime.items,
@@ -242,7 +238,10 @@ fun HomeScreen(
                         onClick    = onAnimeClick
                     )
                 }
+
             } else {
+
+                // ── Movies / TV feed ──────────────────────────────────────
                 val feed = if (state.tab == HomeTab.MOVIES) state.movies else state.tv
 
                 GenreRow(selected = state.genre, onSelect = vm::selectGenre)
@@ -276,6 +275,8 @@ fun HomeScreen(
         }
     }
 }
+
+// ── AnimeGrid ─────────────────────────────────────────────────────────────────
 
 @Composable
 internal fun AnimeGrid(
@@ -368,6 +369,8 @@ internal fun AnimeGrid(
     }
 }
 
+// ── PosterGrid ────────────────────────────────────────────────────────────────
+
 @Composable
 internal fun PosterGrid(
     list      : List<MediaItem>,
@@ -429,6 +432,8 @@ internal fun PosterGrid(
     }
 }
 
+// ── PosterCard ────────────────────────────────────────────────────────────────
+
 @Composable
 internal fun PosterCard(item: MediaItem, onClick: (MediaItem) -> Unit) {
     Column(modifier = Modifier.clickable { onClick(item) }) {
@@ -463,6 +468,8 @@ internal fun PosterCard(item: MediaItem, onClick: (MediaItem) -> Unit) {
         }
     }
 }
+
+// ── PersonAvatar ──────────────────────────────────────────────────────────────
 
 @Composable
 internal fun PersonAvatar(
@@ -503,6 +510,8 @@ internal fun PersonAvatar(
     }
 }
 
+// ── GenreRow ──────────────────────────────────────────────────────────────────
+
 @Composable
 private fun GenreRow(selected: String?, onSelect: (String?) -> Unit) {
     Row(
@@ -529,45 +538,5 @@ private fun GenreChipItem(label: String, selected: Boolean, onClick: () -> Unit)
             selectedContainerColor = CinemaPrimary,
             selectedLabelColor     = CinemaText
         )
-    )
-}
-
-@Composable
-private fun TmdbKeyDialog(
-    current  : String,
-    onDismiss: () -> Unit,
-    onSave   : (String) -> Unit
-) {
-    var text by remember { mutableStateOf(current) }
-    AlertDialog(
-        onDismissRequest  = onDismiss,
-        containerColor    = CinemaSurface,
-        titleContentColor = CinemaText,
-        textContentColor  = CinemaMuted,
-        title  = { Text("کلید TMDB") },
-        text   = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(
-                    "کلید رایگان TMDB را وارد کنید (themoviedb.org → Settings → API).",
-                    style = MaterialTheme.typography.bodySmall
-                )
-                OutlinedTextField(
-                    value         = text,
-                    onValueChange = { text = it.trim() },
-                    singleLine    = true,
-                    placeholder   = { Text("API key", color = CinemaHint) },
-                    colors        = OutlinedTextFieldDefaults.colors(
-                        focusedTextColor     = CinemaText,
-                        unfocusedTextColor   = CinemaText,
-                        focusedBorderColor   = CinemaPrimary,
-                        unfocusedBorderColor = CinemaHint,
-                        cursorColor          = CinemaPrimary
-                    ),
-                    modifier = Modifier.fillMaxWidth()
-                )
-            }
-        },
-        confirmButton = { TextButton(onClick = { onSave(text) }) { Text("ذخیره") } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("لغو") } }
     )
 }
