@@ -19,10 +19,12 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.cinema.data.AppPrefs
+import com.cinema.data.UiPrefs
 import com.cinema.data.api.TmdbConfig
 import com.cinema.data.model.AnimeItem
 import com.cinema.data.model.MediaItem
 import com.cinema.ui.screens.AnimeDetailScreen
+import com.cinema.ui.screens.CollectionScreen
 import com.cinema.ui.screens.DetailScreen
 import com.cinema.ui.screens.HomeScreen
 import com.cinema.ui.screens.PersonScreen
@@ -34,6 +36,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         TmdbConfig.key = AppPrefs.tmdbKey(this)
+        UiPrefs.load(this)
         enableEdgeToEdge(
             statusBarStyle     = SystemBarStyle.dark(Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT)
@@ -46,6 +49,7 @@ class MainActivity : ComponentActivity() {
 
 private const val ROUTE_HOME     = "home"
 private const val ROUTE_SETTINGS = "settings"
+private const val ROUTE_COLLECTION = "collection?id={id}&name={name}"
 private const val ROUTE_DETAIL   =
     "detail?imdb={imdb}&tmdb={tmdb}&tv={tv}&title={title}" +
     "&year={year}&poster={poster}&rating={rating}&genre={genre}"
@@ -101,7 +105,24 @@ fun CinemaNavigation() {
                 onMediaClick    = { item  -> navController.navigate(detailRoute(item)) },
                 onAnimeClick    = { anime -> navController.navigate(animeRoute(anime)) },
                 onPersonClick   = { id, name -> navController.navigate(personRoute(id, name)) },
+                onCollectionClick = { id, name -> navController.navigate("collection?id=$id&name=${Uri.encode(name)}") },
                 onSettingsClick = { navController.navigate(ROUTE_SETTINGS) }
+            )
+        }
+
+        // Collection (e.g. Harry Potter)
+        composable(
+            route     = ROUTE_COLLECTION,
+            arguments = listOf(
+                navArgument("id") { type = NavType.IntType; defaultValue = 0 },
+                stringArg("name")
+            )
+        ) { entry ->
+            CollectionScreen(
+                collectionId = entry.arguments?.getInt("id") ?: 0,
+                name         = entry.arguments?.getString("name").orEmpty(),
+                onBack       = { navController.popBackStack() },
+                onMediaClick = { item -> navController.navigate(detailRoute(item)) }
             )
         }
 
@@ -144,7 +165,8 @@ fun CinemaNavigation() {
                     },
                     onPersonClick = { id, name ->
                         navController.navigate(personRoute(id, name))
-                    }
+                    },
+                    onMediaClick  = { other -> navController.navigate(detailRoute(other)) }
                 )
             }
         }
