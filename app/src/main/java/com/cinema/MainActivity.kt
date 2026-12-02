@@ -6,6 +6,9 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -82,7 +85,15 @@ private fun personRoute(id: Int, name: String) =
 fun CinemaNavigation() {
     val navController = rememberNavController()
 
-    NavHost(navController = navController, startDestination = ROUTE_HOME) {
+    // Short fades instead of the default 700ms transition: quicker, no heavy motion.
+    NavHost(
+        navController       = navController,
+        startDestination    = ROUTE_HOME,
+        enterTransition     = { fadeIn(tween(220)) },
+        exitTransition      = { fadeOut(tween(160)) },
+        popEnterTransition  = { fadeIn(tween(220)) },
+        popExitTransition   = { fadeOut(tween(160)) }
+    ) {
 
         // Home
         composable(ROUTE_HOME) {
