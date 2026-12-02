@@ -44,24 +44,45 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.foundation.layout.displayCutoutPadding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
+import com.cinema.ui.components.CinemaBackdrop
+import com.cinema.ui.components.GlassButton
+import com.cinema.ui.components.GlassButtonStyle
+import com.cinema.ui.components.GlassChip
+import com.cinema.ui.components.GlassErrorPanel
+import com.cinema.ui.components.GlassIconButton
+import com.cinema.ui.components.GlassLevel
+import com.cinema.ui.components.GlassLoading
+import com.cinema.ui.components.GlassPanel
+import com.cinema.ui.components.glassSurface
+import com.cinema.ui.components.pressable
+import com.cinema.ui.theme.CinemaPrimaryLight
+import com.cinema.ui.theme.CinemaShapes
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.OpenInNew
-import androidx.compose.material.icons.filled.ContentCopy
-import androidx.compose.material.icons.filled.Download
-import androidx.compose.material.icons.filled.FastForward
-import androidx.compose.material.icons.filled.FastRewind
-import androidx.compose.material.icons.filled.Fullscreen
-import androidx.compose.material.icons.filled.FullscreenExit
-import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.LockOpen
-import androidx.compose.material.icons.filled.Pause
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Speed
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.FastForward
+import androidx.compose.material.icons.rounded.FastRewind
+import androidx.compose.material.icons.rounded.Fullscreen
+import androidx.compose.material.icons.rounded.FullscreenExit
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.LockOpen
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
@@ -135,9 +156,12 @@ private sealed interface PlayerState {
     data class  Error(val msg: String) : PlayerState
 }
 
+private enum class HintSide { Left, Center, Right }
+
 private data class GestureHint(
     val text: String,
-    val icon: ImageVector? = null
+    val icon: ImageVector? = null,
+    val side: HintSide = HintSide.Center
 )
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
@@ -268,10 +292,22 @@ private val INTERCEPT_JS = """
 
 // ── PlayerScreen ──────────────────────────────────────────────────────────────
 
+/** The player is always laid out LTR: the time bar and left/right double-tap zones must not mirror. */
+@Composable
+fun PlayerScreen(
+    url   : String,
+    title : String,
+    onBack: () -> Unit
+) {
+    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+        PlayerContent(url, title, onBack)
+    }
+}
+
 @SuppressLint("SetJavaScriptEnabled")
 @OptIn(UnstableApi::class)
 @Composable
-fun PlayerScreen(
+private fun PlayerContent(
     url   : String,
     title : String,
     onBack: () -> Unit
@@ -415,7 +451,8 @@ fun PlayerScreen(
                 if (isPlaying) resetHideTimer()
             }
             override fun onPlayerError(e: PlaybackException) {
-                state = PlayerState.Error("پخش ممکن نشد: ${e.message ?: "خطا"}")
+                android.util.Log.w("CinemaPlayer", "Playback error: ${e.errorCodeName}", e)
+                state = PlayerState.Error("پخش این ویدیو انجام نشد.\nدوباره تلاش کنید یا از مرورگر یا پلیر دیگر استفاده کنید.")
             }
         }
         exoPlayer.addListener(listener)
@@ -458,10 +495,10 @@ fun PlayerScreen(
 
     // ── Extraction timeout ────────────────────────────────────────────────
     LaunchedEffect(extractTry) {
-        if (safeUrl == null) { state = PlayerState.Error("آدرس پلیر معتبر نیست."); return@LaunchedEffect }
+        if (safeUrl == null) { state = PlayerState.Error("آدرس پخش معتبر نیست."); return@LaunchedEffect }
         delay(25_000)
         if (state == PlayerState.Extracting)
-            state = PlayerState.Error("لینک ویدیو پیدا نشد.\nممکن است Cinezo این محتوا را پشتیبانی نکند.")
+            state = PlayerState.Error("لینک پخش پیدا نشد.\nممکن است این محتوا فعلاً در دسترس نباشد.")
     }
 
     // ── Root ──────────────────────────────────────────────────────────────
@@ -531,14 +568,14 @@ fun PlayerScreen(
                                             .coerceAtLeast(0)
                                     )
                                     gestureHint = GestureHint(
-                                        "−${seekSec}s", Icons.Default.FastRewind)
+                                        "−${seekSec}s", Icons.Rounded.FastRewind, HintSide.Left)
                                 } else {
                                     exoPlayer.seekTo(
                                         (exoPlayer.currentPosition + seekSec * 1000L)
                                             .coerceAtMost(exoPlayer.duration.coerceAtLeast(0))
                                     )
                                     gestureHint = GestureHint(
-                                        "+${seekSec}s", Icons.Default.FastForward)
+                                        "+${seekSec}s", Icons.Rounded.FastForward, HintSide.Right)
                                 }
                                 showControls()
                             },
@@ -559,50 +596,94 @@ fun PlayerScreen(
             }
         }
 
-        // ── Loading overlay ───────────────────────────────────────────────
+        // ── Extracting (before a stream URL is found) ─────────────────────
         if (streamUrl == null && state !is PlayerState.Error) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(CinemaBackground),
-                contentAlignment = Alignment.Center
-            ) {
+            CinemaBackdrop(Modifier.fillMaxSize()) {
                 Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(16.dp)
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .systemBarsPadding()
+                        .displayCutoutPadding()
                 ) {
-                    CircularProgressIndicator(color = CinemaPrimary)
-                    Text("در حال پیدا کردن لینک ویدیو…",
-                        color = CinemaMuted, style = MaterialTheme.typography.bodyMedium)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 8.dp, vertical = 4.dp),
+                        verticalAlignment     = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        GlassIconButton(Icons.AutoMirrored.Rounded.ArrowBack, "بازگشت", onBack)
+                        Text(
+                            title, color = CinemaText,
+                            style    = MaterialTheme.typography.titleMedium,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f).padding(horizontal = 8.dp)
+                        )
+                        GlassIconButton(Icons.Rounded.Refresh, "تلاش مجدد", { retryExtract() })
+                        if (safeUrl != null) {
+                            GlassIconButton(Icons.AutoMirrored.Rounded.OpenInNew, "باز کردن در مرورگر", {
+                                runCatching {
+                                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(safeUrl)))
+                                }
+                            })
+                        }
+                    }
+                    Box(
+                        modifier = Modifier.weight(1f).fillMaxWidth(),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        GlassPanel(
+                            modifier = Modifier.padding(32.dp).widthIn(max = 360.dp),
+                            level = GlassLevel.Elevated,
+                            shape = CinemaShapes.xlarge
+                        ) {
+                            Column(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                GlassLoading(label = "در حال یافتن لینک پخش…")
+                                Text(
+                                    "چند ثانیه صبر کنید؛ پخش به‌زودی شروع می‌شود.",
+                                    color = CinemaMuted,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    textAlign = TextAlign.Center
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }
 
-        // ── Buffering spinner روی ویدیو ───────────────────────────────────
+        // ── Buffering ─────────────────────────────────────────────────────
         if (state is PlayerState.Buffering && streamUrl != null) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                CircularProgressIndicator(color = CinemaPrimary, strokeWidth = 3.dp)
+                GlassLoading(label = "در حال بارگذاری…")
             }
         }
 
-        // ── Gesture hint ──────────────────────────────────────────────────
+        // ── Gesture feedback ──────────────────────────────────────────────
         gestureHint?.let { hint ->
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Box(
+                modifier = Modifier.fillMaxSize().padding(horizontal = 56.dp),
+                contentAlignment = when (hint.side) {
+                    HintSide.Left   -> Alignment.CenterStart
+                    HintSide.Right  -> Alignment.CenterEnd
+                    HintSide.Center -> Alignment.Center
+                }
+            ) {
                 Column(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(Color(0xBB000000))
-                        .padding(horizontal = 20.dp, vertical = 12.dp),
+                        .glassSurface(CinemaShapes.large, GlassLevel.OnImage)
+                        .padding(horizontal = 22.dp, vertical = 14.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     if (hint.icon != null) {
-                        Icon(hint.icon, null, tint = CinemaText,
-                            modifier = Modifier.size(28.dp))
+                        Icon(hint.icon, null, tint = CinemaText, modifier = Modifier.size(28.dp))
                     }
-                    Text(hint.text, color = CinemaText,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold)
+                    Text(hint.text, color = CinemaText, style = MaterialTheme.typography.titleMedium)
                 }
             }
         }
@@ -613,79 +694,31 @@ fun PlayerScreen(
                 modifier = Modifier
                     .fillMaxSize()
                     .background(Color(0x99000000))
-                    .clickable { showSpeedMenu = false },
+                    .pressable(role = null, pressedScale = 1f) { showSpeedMenu = false },
                 contentAlignment = Alignment.Center
             ) {
-                Column(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(CinemaCard)
-                        .padding(8.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
+                GlassPanel(
+                    modifier = Modifier.padding(24.dp).widthIn(max = 360.dp),
+                    level = GlassLevel.Overlay,
+                    shape = CinemaShapes.xlarge
                 ) {
-                    Text("سرعت پخش", color = CinemaText,
+                    Text(
+                        "سرعت پخش", color = CinemaText,
                         style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier.padding(12.dp))
-                    AppPrefs.playbackSpeeds.forEach { sp ->
-                        val selected = currentSpeed == sp.value
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(
-                                    if (selected) CinemaPrimary.copy(alpha = 0.15f)
-                                    else Color.Transparent
+                        modifier = Modifier.padding(bottom = 8.dp)
+                    )
+                    AppPrefs.playbackSpeeds.chunked(3).forEach { rowItems ->
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            rowItems.forEach { sp ->
+                                GlassChip(
+                                    label    = sp.label,
+                                    selected = currentSpeed == sp.value,
+                                    onClick  = {
+                                        currentSpeed = sp.value
+                                        exoPlayer.setPlaybackParameters(PlaybackParameters(sp.value))
+                                        showSpeedMenu = false
+                                    }
                                 )
-                                .clickable {
-                                    currentSpeed = sp.value
-                                    exoPlayer.setPlaybackParameters(
-                                        PlaybackParameters(sp.value))
-                                    showSpeedMenu = false
-                                }
-                                .padding(horizontal = 24.dp, vertical = 12.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                sp.label,
-                                color = if (selected) CinemaPrimary else CinemaMuted,
-                                fontWeight = if (selected) FontWeight.Bold
-                                             else FontWeight.Normal,
-                                style = MaterialTheme.typography.bodyLarge
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        // ── Error overlay ─────────────────────────────────────────────────
-        (state as? PlayerState.Error)?.let { err ->
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(CinemaBackground.copy(alpha = 0.95f)),
-                contentAlignment = Alignment.Center
-            ) {
-                Column(
-                    modifier            = Modifier.padding(32.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(16.dp)
-                ) {
-                    Text(err.msg, color = CinemaText,
-                        textAlign = TextAlign.Center,
-                        style     = MaterialTheme.typography.bodyMedium)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        PlayerActionButton("تلاش مجدد", CinemaPrimary, CinemaOnPrimary) {
-                            retryExtract()
-                        }
-                        if (safeUrl != null) {
-                            PlayerActionButton("مرورگر", CinemaCard, CinemaText) {
-                                runCatching {
-                                    context.startActivity(
-                                        Intent(Intent.ACTION_VIEW, Uri.parse(safeUrl))
-                                    )
-                                }
                             }
                         }
                     }
@@ -693,12 +726,55 @@ fun PlayerScreen(
             }
         }
 
-        // ── Custom controls overlay ───────────────────────────────────────
+        // ── Error ─────────────────────────────────────────────────────────
+        (state as? PlayerState.Error)?.let { err ->
+            CinemaBackdrop(Modifier.fillMaxSize()) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .systemBarsPadding()
+                        .displayCutoutPadding()
+                ) {
+                    Row(Modifier.padding(horizontal = 8.dp, vertical = 4.dp)) {
+                        GlassIconButton(Icons.AutoMirrored.Rounded.ArrowBack, "بازگشت", onBack)
+                    }
+                    Column(
+                        modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = 24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center
+                    ) {
+                        GlassErrorPanel(
+                            message = err.msg,
+                            title   = "پخش انجام نشد",
+                            onRetry = { retryExtract() },
+                            modifier = Modifier.widthIn(max = 400.dp)
+                        )
+                        if (safeUrl != null) {
+                            Spacer(Modifier.height(12.dp))
+                            GlassButton(
+                                text = "باز کردن در مرورگر",
+                                icon = Icons.AutoMirrored.Rounded.OpenInNew,
+                                style = GlassButtonStyle.Glass,
+                                height = 48.dp,
+                                modifier = Modifier.widthIn(max = 400.dp).fillMaxWidth(),
+                                onClick = {
+                                    runCatching {
+                                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(safeUrl)))
+                                    }
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // ── Controls overlay ──────────────────────────────────────────────
         if (streamUrl != null && state !is PlayerState.Error) {
             AnimatedVisibility(
-                visible = controlsVisible,
-                enter   = fadeIn(),
-                exit    = fadeOut(),
+                visible  = controlsVisible,
+                enter    = fadeIn(),
+                exit     = fadeOut(),
                 modifier = Modifier.fillMaxSize()
             ) {
                 Box(
@@ -708,138 +784,135 @@ fun PlayerScreen(
                             Brush.verticalGradient(
                                 0.0f to Color(0xCC000000),
                                 0.3f to Color.Transparent,
-                                0.7f to Color.Transparent,
-                                1.0f to Color(0xCC000000)
+                                0.6f to Color.Transparent,
+                                1.0f to Color(0xDD000000)
                             )
                         )
                 ) {
-                    // ── Top bar ───────────────────────────────────────────
+                    // Top bar
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .align(Alignment.TopStart)
                             .let { if (!isFullscreen) it.systemBarsPadding() else it }
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                            .displayCutoutPadding()
+                            .padding(horizontal = 8.dp, vertical = 4.dp),
                         verticalAlignment     = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        ControlBtn(onClick = {
-                            if (isFullscreen) isFullscreen = false else onBack()
-                        }) {
-                            Icon(Icons.AutoMirrored.Filled.ArrowBack, "برگشت",
-                                tint = CinemaText, modifier = Modifier.size(20.dp))
-                        }
+                        GlassIconButton(
+                            icon = Icons.AutoMirrored.Rounded.ArrowBack,
+                            contentDescription = "بازگشت",
+                            level = GlassLevel.OnImage,
+                            onClick = { if (isFullscreen) isFullscreen = false else onBack() }
+                        )
                         Text(
                             title, color = CinemaText,
                             style    = MaterialTheme.typography.titleMedium,
                             maxLines = 1, overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f)
+                            modifier = Modifier.weight(1f).padding(horizontal = 8.dp)
                         )
-                        // Lock
-                        ControlBtn(onClick = {
-                            isLocked = !isLocked
-                            gestureHint = GestureHint(
-                                if (isLocked) "قفل شد" else "باز شد",
-                                if (isLocked) Icons.Default.Lock else Icons.Default.LockOpen
-                            )
-                        }) {
-                            Icon(
-                                if (isLocked) Icons.Default.Lock else Icons.Default.LockOpen,
-                                "قفل", tint = CinemaText,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-                        // Speed
-                        ControlBtn(onClick = { showSpeedMenu = true }) {
-                            Icon(Icons.Default.Speed, "سرعت",
-                                tint = CinemaText, modifier = Modifier.size(20.dp))
-                        }
-                        // Fullscreen
-                        ControlBtn(onClick = { isFullscreen = !isFullscreen }) {
-                            Icon(
-                                if (isFullscreen) Icons.Default.FullscreenExit
-                                else Icons.Default.Fullscreen,
-                                "تمام صفحه", tint = CinemaText,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
+                        GlassIconButton(
+                            icon = if (isLocked) Icons.Rounded.Lock else Icons.Rounded.LockOpen,
+                            contentDescription = if (isLocked) "باز کردن قفل" else "قفل کنترل‌ها",
+                            level = GlassLevel.OnImage,
+                            selected = isLocked,
+                            onClick = {
+                                isLocked = !isLocked
+                                gestureHint = GestureHint(
+                                    if (isLocked) "قفل شد" else "باز شد",
+                                    if (isLocked) Icons.Rounded.Lock else Icons.Rounded.LockOpen
+                                )
+                            }
+                        )
+                        GlassIconButton(
+                            icon = Icons.Rounded.Speed,
+                            contentDescription = "سرعت پخش",
+                            level = GlassLevel.OnImage,
+                            onClick = { showSpeedMenu = true }
+                        )
+                        GlassIconButton(
+                            icon = if (isFullscreen) Icons.Rounded.FullscreenExit else Icons.Rounded.Fullscreen,
+                            contentDescription = "تمام صفحه",
+                            level = GlassLevel.OnImage,
+                            onClick = { isFullscreen = !isFullscreen }
+                        )
                     }
 
-                    // ── Center play/pause + seek ──────────────────────────
+                    // Center: rewind / play-pause / forward
                     if (!isLocked) {
                         Row(
                             modifier = Modifier.align(Alignment.Center),
-                            horizontalArrangement = Arrangement.spacedBy(32.dp),
+                            horizontalArrangement = Arrangement.spacedBy(28.dp),
                             verticalAlignment     = Alignment.CenterVertically
                         ) {
-                            ControlBtn(size = 52.dp, onClick = {
-                                exoPlayer.seekTo(
-                                    (exoPlayer.currentPosition - seekSec * 1000L)
-                                        .coerceAtLeast(0)
-                                )
-                                gestureHint = GestureHint("−${seekSec}s",
-                                    Icons.Default.FastRewind)
-                            }) {
-                                Icon(Icons.Default.FastRewind, "عقب",
-                                    tint = CinemaText, modifier = Modifier.size(28.dp))
-                            }
-
-                            ControlBtn(size = 64.dp, onClick = {
-                                if (exoPlayer.isPlaying) exoPlayer.pause()
-                                else exoPlayer.play()
-                            }) {
-                                Icon(
-                                    if (state is PlayerState.Playing || state is PlayerState.Buffering)
-                                        Icons.Default.Pause else Icons.Default.PlayArrow,
-                                    "پخش/توقف",
-                                    tint = CinemaText, modifier = Modifier.size(36.dp)
-                                )
-                            }
-
-                            ControlBtn(size = 52.dp, onClick = {
-                                exoPlayer.seekTo(
-                                    (exoPlayer.currentPosition + seekSec * 1000L)
-                                        .coerceAtMost(duration)
-                                )
-                                gestureHint = GestureHint("+${seekSec}s",
-                                    Icons.Default.FastForward)
-                            }) {
-                                Icon(Icons.Default.FastForward, "جلو",
-                                    tint = CinemaText, modifier = Modifier.size(28.dp))
-                            }
+                            GlassIconButton(
+                                icon = Icons.Rounded.FastRewind,
+                                contentDescription = "عقب",
+                                visualSize = 52.dp, iconSize = 28.dp,
+                                level = GlassLevel.OnImage,
+                                onClick = {
+                                    exoPlayer.seekTo(
+                                        (exoPlayer.currentPosition - seekSec * 1000L).coerceAtLeast(0)
+                                    )
+                                    gestureHint = GestureHint("−${seekSec}s", Icons.Rounded.FastRewind, HintSide.Left)
+                                }
+                            )
+                            GlassIconButton(
+                                icon = if (state is PlayerState.Playing || state is PlayerState.Buffering)
+                                    Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                contentDescription = "پخش یا توقف",
+                                visualSize = 72.dp, iconSize = 40.dp,
+                                level = GlassLevel.Elevated,
+                                onClick = {
+                                    if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
+                                }
+                            )
+                            GlassIconButton(
+                                icon = Icons.Rounded.FastForward,
+                                contentDescription = "جلو",
+                                visualSize = 52.dp, iconSize = 28.dp,
+                                level = GlassLevel.OnImage,
+                                onClick = {
+                                    exoPlayer.seekTo(
+                                        (exoPlayer.currentPosition + seekSec * 1000L).coerceAtMost(duration)
+                                    )
+                                    gestureHint = GestureHint("+${seekSec}s", Icons.Rounded.FastForward, HintSide.Right)
+                                }
+                            )
                         }
                     }
 
-                    // ── Bottom bar ────────────────────────────────────────
+                    // Bottom glass bar: time, seek bar, actions
                     Column(
                         modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .widthIn(max = 900.dp)
                             .fillMaxWidth()
-                            .align(Alignment.BottomStart)
                             .let { if (!isFullscreen) it.systemBarsPadding() else it }
-                            .padding(horizontal = 12.dp, vertical = 8.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                            .displayCutoutPadding()
+                            .padding(horizontal = 12.dp, vertical = 8.dp)
+                            .glassSurface(CinemaShapes.xlarge, GlassLevel.OnImage)
+                            .padding(horizontal = 14.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
-                        // Time + speed label
                         Row(
                             modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            Text(
-                                "${formatTime(position)} / ${formatTime(duration)}",
-                                color = CinemaText,
-                                style = MaterialTheme.typography.labelSmall
-                            )
+                            Text(formatTime(position), color = CinemaText, style = MaterialTheme.typography.labelMedium)
                             if (currentSpeed != 1.0f) {
                                 Text(
                                     "${currentSpeed}×",
-                                    color = CinemaPrimary,
-                                    style = MaterialTheme.typography.labelSmall,
+                                    color = CinemaPrimaryLight,
+                                    style = MaterialTheme.typography.labelMedium,
                                     fontWeight = FontWeight.Bold
                                 )
                             }
+                            Text(formatTime(duration), color = CinemaMuted, style = MaterialTheme.typography.labelMedium)
                         }
 
-                        // Seek bar
                         if (duration > 0) {
                             Slider(
                                 value = if (isSeeking) seekPosition
@@ -853,118 +926,54 @@ fun PlayerScreen(
                                     isSeeking = false
                                 },
                                 colors = SliderDefaults.colors(
-                                    thumbColor            = CinemaPrimary,
-                                    activeTrackColor      = CinemaPrimary,
-                                    inactiveTrackColor    = CinemaCard,
-                                    activeTickColor       = Color.Transparent,
-                                    inactiveTickColor     = Color.Transparent
+                                    thumbColor         = CinemaPrimaryLight,
+                                    activeTrackColor   = CinemaPrimary,
+                                    inactiveTrackColor = Color(0x44FFFFFF),
+                                    activeTickColor    = Color.Transparent,
+                                    inactiveTickColor  = Color.Transparent
                                 ),
                                 modifier = Modifier.fillMaxWidth()
                             )
                         } else {
                             LinearProgressIndicator(
                                 progress   = { bufferPct },
-                                modifier   = Modifier.fillMaxWidth().height(4.dp),
+                                modifier   = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 22.dp)
+                                    .height(4.dp),
                                 color      = CinemaPrimary,
-                                trackColor = CinemaCard
+                                trackColor = Color(0x44FFFFFF)
                             )
                         }
 
-                        // Action buttons
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             streamUrl?.let { sUrl ->
-                                SmallCtrlBtn(Icons.Default.Download, "دانلود") {
+                                PlayerActionChip(Icons.Rounded.Download, "دانلود") {
                                     context.enqueueDownload(sUrl, title)
                                 }
-                                SmallCtrlBtn(Icons.Default.ContentCopy, "کپی لینک") {
-                                    val cm = context.getSystemService(
-                                        Context.CLIPBOARD_SERVICE) as ClipboardManager
-                                    cm.setPrimaryClip(
-                                        ClipData.newPlainText("stream_url", sUrl))
+                                PlayerActionChip(Icons.Rounded.ContentCopy, "کپی لینک") {
+                                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                    cm.setPrimaryClip(ClipData.newPlainText("stream_url", sUrl))
                                 }
                             }
                             if (extPlayer != null) {
-                                SmallCtrlBtn(Icons.Default.PlayArrow, extPlayer.label) {
-                                    val vid = streamUrl ?: safeUrl ?: return@SmallCtrlBtn
+                                PlayerActionChip(Icons.Rounded.PlayArrow, extPlayer.label) {
+                                    val vid = streamUrl ?: safeUrl ?: return@PlayerActionChip
                                     if (!context.openInExtPlayer(vid, title, extPlayer.pkg))
                                         context.openWithChooser(vid)
                                 }
                             }
                             if (safeUrl != null) {
-                                SmallCtrlBtn(Icons.AutoMirrored.Filled.OpenInNew, "مرورگر") {
+                                PlayerActionChip(Icons.AutoMirrored.Rounded.OpenInNew, "مرورگر") {
                                     runCatching {
-                                        context.startActivity(
-                                            Intent(Intent.ACTION_VIEW, Uri.parse(safeUrl))
-                                        )
+                                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(safeUrl)))
                                     }
                                 }
                             }
                         }
-                    }
-                }
-            }
-        }
-
-        // ── Extracting top bar (قبل از پیدا شدن stream) ──────────────────
-        if (streamUrl == null) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(CinemaBackground)
-                    .systemBarsPadding()
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                    verticalAlignment     = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    ControlBtn(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, "برگشت",
-                            tint = CinemaText, modifier = Modifier.size(20.dp))
-                    }
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("در حال پخش", color = CinemaPrimary,
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                letterSpacing = 1.6.sp, fontWeight = FontWeight.Bold))
-                        Text(title, color = CinemaText,
-                            style    = MaterialTheme.typography.titleMedium,
-                            maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                    ControlBtn(onClick = { retryExtract() }) {
-                        Icon(Icons.Default.Refresh, "تلاش مجدد",
-                            tint = CinemaText, modifier = Modifier.size(20.dp))
-                    }
-                    if (safeUrl != null) {
-                        ControlBtn(onClick = {
-                            runCatching {
-                                context.startActivity(
-                                    Intent(Intent.ACTION_VIEW, Uri.parse(safeUrl))
-                                )
-                            }
-                        }) {
-                            Icon(Icons.AutoMirrored.Filled.OpenInNew, "مرورگر",
-                                tint = CinemaText, modifier = Modifier.size(20.dp))
-                        }
-                    }
-                }
-                if (state is PlayerState.Extracting) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-                        verticalAlignment     = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        CircularProgressIndicator(
-                            modifier    = Modifier.size(14.dp),
-                            strokeWidth = 2.dp,
-                            color       = CinemaPrimary
-                        )
-                        Text("در حال استخراج لینک ویدیو…", color = CinemaHint,
-                            style = MaterialTheme.typography.labelSmall)
                     }
                 }
             }
@@ -975,56 +984,17 @@ fun PlayerScreen(
 // ── UI helpers ────────────────────────────────────────────────────────────────
 
 @Composable
-private fun ControlBtn(
-    size   : androidx.compose.ui.unit.Dp = 40.dp,
-    onClick: () -> Unit,
-    content: @Composable () -> Unit
-) {
-    Box(
-        modifier = Modifier
-            .size(size)
-            .clip(CircleShape)
-            .background(Color(0x66000000))
-            .clickable(onClick = onClick),
-        contentAlignment = Alignment.Center
-    ) { content() }
-}
-
-@Composable
-private fun SmallCtrlBtn(icon: ImageVector, label: String, onClick: () -> Unit) {
+private fun PlayerActionChip(icon: ImageVector, label: String, onClick: () -> Unit) {
     Row(
         modifier = Modifier
-            .clip(RoundedCornerShape(16.dp))
-            .background(Color(0x88000000))
-            .clickable(onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 6.dp),
+            .minimumInteractiveComponentSize()
+            .pressable(pressedScale = 0.95f, onClick = onClick)
+            .glassSurface(CinemaShapes.pill, GlassLevel.Subtle)
+            .padding(horizontal = 14.dp, vertical = 8.dp),
         verticalAlignment     = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp)
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        Icon(icon, null, tint = CinemaText, modifier = Modifier.size(14.dp))
-        Text(label, color = CinemaText,
-            style = MaterialTheme.typography.labelSmall,
-            fontWeight = FontWeight.Medium)
-    }
-}
-
-@Composable
-private fun PlayerActionButton(
-    label          : String,
-    containerColor : Color,
-    contentColor   : Color,
-    onClick        : () -> Unit
-) {
-    Box(
-        modifier = Modifier
-            .clip(RoundedCornerShape(24.dp))
-            .background(containerColor)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 20.dp, vertical = 10.dp),
-        contentAlignment = Alignment.Center
-    ) {
-        Text(label, color = contentColor,
-            fontWeight = FontWeight.Bold,
-            style = MaterialTheme.typography.bodyMedium)
+        Icon(icon, null, tint = CinemaText, modifier = Modifier.size(16.dp))
+        Text(label, color = CinemaText, style = MaterialTheme.typography.labelMedium, maxLines = 1)
     }
 }
