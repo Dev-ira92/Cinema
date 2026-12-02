@@ -69,6 +69,32 @@ object AniListApi {
                 } ?: emptyList()
         }
 
+    /** sort: TRENDING_DESC | POPULARITY_DESC | SCORE_DESC | START_DATE_DESC, status: RELEASING | NOT_YET_RELEASED | null */
+    suspend fun browse(sort: String, status: String? = null, page: Int = 1, perPage: Int = 20): List<AnimeItem> =
+        withContext(Dispatchers.IO) {
+            val statusArg = if (status != null) ", status: $status" else ""
+            val query = """
+                query (${'$'}page: Int, ${'$'}perPage: Int) {
+                  Page(page: ${'$'}page, perPage: ${'$'}perPage) {
+                    media(sort: $sort, type: ANIME, isAdult: false$statusArg) {
+                      id title { romaji english } coverImage { large }
+                      averageScore episodes startDate { year }
+                    }
+                  }
+                }
+            """.trimIndent()
+            val vars = """{"page":$page,"perPage":$perPage}"""
+            graphql(query, vars)
+                .optJSONObject("data")
+                ?.optJSONObject("Page")
+                ?.optJSONArray("media")
+                ?.let { arr ->
+                    (0 until arr.length()).mapNotNull { i ->
+                        arr.optJSONObject(i)?.toAnimeItem()
+                    }
+                } ?: emptyList()
+        }
+
     private fun graphql(query: String, variables: String): JSONObject {
         val body = """{"query":${JSONObject.quote(query)},"variables":$variables}"""
             .toRequestBody("application/json".toMediaType())
