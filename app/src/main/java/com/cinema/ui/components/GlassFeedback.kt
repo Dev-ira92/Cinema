@@ -8,6 +8,8 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -213,6 +215,8 @@ fun GlassDialog(
     title: String,
     modifier: Modifier = Modifier,
     dismissLabel: String = "بستن",
+    confirmLabel: String? = null,
+    onConfirm: (() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit
 ) {
     Dialog(
@@ -231,13 +235,23 @@ fun GlassDialog(
             Spacer(Modifier.height(12.dp))
             content()
             Spacer(Modifier.height(16.dp))
-            GlassButton(
-                text = dismissLabel,
-                onClick = onDismiss,
-                style = GlassButtonStyle.Glass,
-                height = 48.dp,
-                modifier = Modifier.fillMaxWidth()
-            )
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (confirmLabel != null && onConfirm != null) {
+                    GlassButton(
+                        text = confirmLabel,
+                        onClick = onConfirm,
+                        height = 48.dp,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                GlassButton(
+                    text = dismissLabel,
+                    onClick = onDismiss,
+                    style = GlassButtonStyle.Glass,
+                    height = 48.dp,
+                    modifier = Modifier.weight(1f)
+                )
+            }
         }
     }
 }
@@ -268,6 +282,7 @@ fun GlassBottomSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .navigationBarsPadding()
                 .padding(horizontal = 16.dp)
                 .padding(bottom = 16.dp),
