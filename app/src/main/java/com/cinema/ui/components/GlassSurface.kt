@@ -28,6 +28,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
+import com.cinema.data.UiPrefs
 import com.cinema.ui.theme.CinemaBackground
 import com.cinema.ui.theme.CinemaPrimary
 import com.cinema.ui.theme.CinemaPrimaryDeep
@@ -111,7 +112,7 @@ fun Modifier.pressable(
             onClickLabel = onClickLabel,
             role = role
         ) {
-            if (haptic) feedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            if (haptic && UiPrefs.haptics) feedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
             onClick()
         }
 }
