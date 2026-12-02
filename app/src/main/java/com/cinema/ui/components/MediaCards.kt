@@ -37,6 +37,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import com.cinema.data.UiPrefs
 import com.cinema.data.model.AnimeItem
 import com.cinema.data.model.MediaItem
 import com.cinema.ui.theme.CinemaGold
@@ -122,7 +123,7 @@ fun GlassPosterCard(
                     modifier = Modifier.fillMaxSize()
                 )
             }
-            if (rating.isNotBlank()) {
+            if (rating.isNotBlank() && UiPrefs.showRatings) {
                 GlassRatingBadge(rating, Modifier.align(Alignment.TopEnd).padding(6.dp))
             }
             if (typeLabel != null) {
