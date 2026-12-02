@@ -22,11 +22,20 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.cinema.data.UiPrefs
 import com.cinema.ui.theme.CinemaDimens
 import com.cinema.ui.theme.CinemaHint
 
 private const val SKELETON_COUNT = 9
+
+/** Poster width follows the "poster size" setting (small / medium / large). */
+fun posterMinWidth(): Dp = when (UiPrefs.posterSize) {
+    0 -> 100.dp
+    2 -> 150.dp
+    else -> CinemaDimens.posterMinWidth
+}
 
 /**
  * One responsive grid for every poster list in the app (Home feeds, search, Person works).
@@ -65,7 +74,7 @@ fun <T> MediaGrid(
 
     LazyVerticalGrid(
         state = gridState,
-        columns = GridCells.Adaptive(CinemaDimens.posterMinWidth),
+        columns = GridCells.Adaptive(posterMinWidth()),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 28.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalArrangement = Arrangement.spacedBy(18.dp),
