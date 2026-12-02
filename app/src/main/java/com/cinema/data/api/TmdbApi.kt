@@ -8,6 +8,7 @@ import retrofit2.converter.gson.GsonConverterFactory
 import retrofit2.http.GET
 import retrofit2.http.Path
 import retrofit2.http.Query
+import retrofit2.http.QueryMap
 import java.util.Locale
 import java.util.concurrent.TimeUnit
 
@@ -91,11 +92,24 @@ data class TmdbHit(
     @SerializedName("first_air_date") val firstAirDate: String? = null,
     @SerializedName("vote_average") val voteAverage: Double? = null,
     @SerializedName("popularity") val popularity: Double? = null,
-    @SerializedName("known_for_department") val knownForDepartment: String? = null
+    @SerializedName("known_for_department") val knownForDepartment: String? = null,
+    @SerializedName("genre_ids") val genreIds: List<Int>? = null,
+    @SerializedName("origin_country") val originCountry: List<String>? = null,
+    @SerializedName("original_language") val originalLanguage: String? = null,
+    @SerializedName("vote_count") val voteCount: Int? = null
 )
 
 data class TmdbPage(
-    @SerializedName("results") val results: List<TmdbHit>? = null
+    @SerializedName("results") val results: List<TmdbHit>? = null,
+    @SerializedName("total_pages") val totalPages: Int? = null
+)
+
+data class TmdbCollection(
+    @SerializedName("id") val id: Int? = null,
+    @SerializedName("name") val name: String? = null,
+    @SerializedName("overview") val overview: String? = null,
+    @SerializedName("poster_path") val posterPath: String? = null,
+    @SerializedName("parts") val parts: List<TmdbHit>? = null
 )
 
 data class TmdbFindResponse(
@@ -154,6 +168,52 @@ interface TmdbService {
         @Query("page") page: Int,
         @Query("include_adult") includeAdult: Boolean
     ): TmdbPage
+
+    /** type = movie | tv | all, window = day | week */
+    @GET("trending/{type}/{window}")
+    suspend fun trending(
+        @Path("type") type: String,
+        @Path("window") window: String,
+        @Query("language") language: String,
+        @Query("page") page: Int
+    ): TmdbPage
+
+    /** type = movie | tv, list = popular | top_rated | now_playing | upcoming | on_the_air */
+    @GET("{type}/{list}")
+    suspend fun list(
+        @Path("type") type: String,
+        @Path("list") list: String,
+        @Query("language") language: String,
+        @Query("page") page: Int
+    ): TmdbPage
+
+    @GET("discover/{type}")
+    suspend fun discover(
+        @Path("type") type: String,
+        @QueryMap params: Map<String, String>
+    ): TmdbPage
+
+    @GET("{type}/{id}/recommendations")
+    suspend fun recommendations(
+        @Path("type") type: String,
+        @Path("id") id: Int,
+        @Query("language") language: String,
+        @Query("page") page: Int
+    ): TmdbPage
+
+    @GET("{type}/{id}/similar")
+    suspend fun similar(
+        @Path("type") type: String,
+        @Path("id") id: Int,
+        @Query("language") language: String,
+        @Query("page") page: Int
+    ): TmdbPage
+
+    @GET("collection/{id}")
+    suspend fun collection(
+        @Path("id") id: Int,
+        @Query("language") language: String
+    ): TmdbCollection
 
     @GET("person/{id}")
     suspend fun person(
@@ -237,3 +297,7 @@ fun TmdbHit.toMediaItem(): MediaItem? {
         isTv = isTv
     )
 }
+
+/** List endpoints (trending/popular/discover…) omit media_type: the caller knows the type. */
+fun TmdbHit.toMediaItemAs(isTv: Boolean): MediaItem? =
+    copy(mediaType = if (isTv) "tv" else "movie").toMediaItem()
