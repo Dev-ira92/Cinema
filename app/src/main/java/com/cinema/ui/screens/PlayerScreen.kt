@@ -263,6 +263,7 @@ private fun PlayerContent(
     // Settings
     val gestureSeek   = remember { AppPrefs.gestureSeek(context) }
     val seekSec       = remember { AppPrefs.seekSeconds(context) }
+    val showRemaining = remember { AppPrefs.showRemaining(context) }
     val defaultSpeed  = remember { AppPrefs.playbackSpeed(context) }
 
     // Player state
@@ -858,7 +859,10 @@ private fun PlayerContent(
                                     fontWeight = FontWeight.Bold
                                 )
                             }
-                            Text(formatTime(duration), color = CinemaMuted, style = MaterialTheme.typography.labelMedium)
+                            Text(
+                                text = if (showRemaining) "-" + formatTime((duration - position).coerceAtLeast(0L)) else formatTime(duration),
+                                color = CinemaMuted, style = MaterialTheme.typography.labelMedium
+                            )
                         }
 
                         if (duration > 0) {
