@@ -23,6 +23,15 @@ Glass is built from translucent gradient fills, a fine light border and soft glo
 Real backdrop blur is not used on panels (Compose has no cheap backdrop blur); `Modifier.blur`
 is used only on the Anime hero image and is a no-op below Android 12.
 
+## Home, search and recommendations
+
+- Home shows curated TMDB rails (trending, popular, top rated, now playing/upcoming, on the air), TMDB collections
+  (Harry Potter, Star Wars…) and AniList rails for anime. Logic: `viewmodel/ExploreViewModel.kt`.
+- Search understands plain words plus genre, year and country in one phrase (e.g. `اکشن 2019 کره`),
+  finds people (open their filmography), and has a filter sheet (type, genre, year, country, rating, sort).
+- The detail page shows recommended / similar titles.
+- Settings is a hub of category pages: Language, Playback, Appearance, Storage, About.
+
 ## Data
 
 - Catalog: `https://vidapi.ru/movies|tvshows/latest/page-N.json`
