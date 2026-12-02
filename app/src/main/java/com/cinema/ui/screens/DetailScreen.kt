@@ -43,6 +43,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
@@ -66,6 +67,7 @@ import com.cinema.data.api.TorrentOption
 import com.cinema.ui.components.GlassBottomSheet
 import com.cinema.ui.components.GlassLoading
 import com.cinema.data.api.tmdbImage
+import com.cinema.data.api.toMediaItemAs
 import com.cinema.data.model.MediaIds
 import com.cinema.data.model.MediaItem
 import com.cinema.ui.components.CinemaBackdrop
@@ -79,6 +81,8 @@ import com.cinema.ui.components.GlassPersonCard
 import com.cinema.ui.components.GlassRatingBadge
 import com.cinema.ui.components.GlassSectionHeader
 import com.cinema.ui.components.GlassStepper
+import com.cinema.ui.components.MediaRail
+import com.cinema.ui.components.PosterCard
 import com.cinema.ui.components.TextSkeleton
 import com.cinema.ui.components.glassSurface
 import com.cinema.ui.components.localizedGenre
@@ -133,6 +137,7 @@ fun DetailScreen(
     onBack        : () -> Unit,
     onPlay        : (url: String, title: String) -> Unit,
     onPersonClick : (id: Int, name: String) -> Unit,
+    onMediaClick  : (MediaItem) -> Unit = {},
     vm            : DetailViewModel = viewModel()
 ) {
     val context = LocalContext.current
@@ -176,6 +181,24 @@ fun DetailScreen(
             torrents = TorrentApi.forMovie(id, item.title)
             torrentsBusy = false
         }
+    }
+
+    // Recommendations: TMDB "recommendations", topped up with "similar" when there are few.
+    var recs by remember(item) { mutableStateOf<List<MediaItem>>(emptyList()) }
+    val detailsId = details?.id
+    LaunchedEffect(detailsId) {
+        val id = detailsId ?: return@LaunchedEffect
+        val type = if (item.isTv) "tv" else "movie"
+        val lang = AppPrefs.contentLang(context)
+        recs = runCatching {
+            val api = com.cinema.data.api.TmdbApi.service
+            val first = api.recommendations(type, id, lang, 1).results.orEmpty()
+            val all = if (first.size >= 12) first else first + api.similar(type, id, lang, 1).results.orEmpty()
+            all.distinctBy { it.id }
+                .mapNotNull { it.toMediaItemAs(item.isTv) }
+                .filter { it.posterUrl != null && it.tmdbId != item.tmdbId }
+                .take(20)
+        }.getOrDefault(emptyList())
     }
 
     // Season / episode state for TV shows
@@ -523,6 +546,19 @@ fun DetailScreen(
                             onClick = onPersonClick
                         )
                         PeopleSection(title = "بازیگران", people = cast, onClick = onPersonClick)
+
+                        if (recs.isNotEmpty()) {
+                            // The body column already has 16dp side padding: pull the rail out to the screen edges.
+                            MediaRail(
+                                title = if (item.isTv) "سریال‌های مشابه" else "فیلم‌های پیشنهادی",
+                                items = recs, loading = false, failed = false, onRetry = {},
+                                modifier = Modifier.layout { measurable, constraints ->
+                                    val extra = 16.dp.roundToPx() * 2
+                                    val p = measurable.measure(constraints.copy(maxWidth = constraints.maxWidth + extra, minWidth = constraints.maxWidth + extra))
+                                    layout(constraints.maxWidth, p.height) { p.place(-extra / 2, 0) }
+                                }
+                            ) { rec -> PosterCard(rec, onMediaClick) }
+                        }
                     }
                 }
 
