@@ -166,63 +166,6 @@ private data class GestureHint(
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
-private data class ExtPlayer(val pkg: String, val label: String)
-
-private val EXT_PLAYERS = listOf(
-    ExtPlayer("com.mxtech.videoplayer.ad",  "MX Player"),
-    ExtPlayer("com.mxtech.videoplayer.pro", "MX Player Pro"),
-    ExtPlayer("org.videolan.vlc",           "VLC"),
-    ExtPlayer("com.kmplayer",               "KMPlayer"),
-    ExtPlayer("com.kmplayer.pro",           "KMPlayer Pro"),
-)
-
-private fun Context.installedExtPlayer(): ExtPlayer? =
-    EXT_PLAYERS.firstOrNull { p ->
-        runCatching { packageManager.getPackageInfo(p.pkg, 0); true }.getOrElse { false }
-    }
-
-private fun Context.openInExtPlayer(url: String, title: String, pkg: String): Boolean =
-    runCatching {
-        startActivity(Intent(Intent.ACTION_VIEW).apply {
-            setDataAndType(Uri.parse(url), "video/*")
-            setPackage(pkg)
-            putExtra("title", title)
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        })
-        true
-    }.getOrElse { false }
-
-private fun Context.openWithChooser(url: String): Boolean =
-    runCatching {
-        startActivity(
-            Intent.createChooser(
-                Intent(Intent.ACTION_VIEW).apply {
-                    setDataAndType(Uri.parse(url), "video/*")
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                }, "باز کردن با"
-            )
-        )
-        true
-    }.getOrElse { false }
-
-private fun Context.enqueueDownload(url: String, fileName: String) {
-    val dm = getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
-    dm.enqueue(
-        DownloadManager.Request(Uri.parse(url)).apply {
-            setTitle(fileName)
-            setDescription("در حال دانلود…")
-            setNotificationVisibility(
-                DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED
-            )
-            setDestinationInExternalPublicDir(
-                Environment.DIRECTORY_MOVIES, "$fileName.mp4"
-            )
-            addRequestHeader("User-Agent",
-                "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/124.0 Safari/537.36")
-        }
-    )
-}
-
 private fun isStreamUrl(url: String): Boolean {
     val l = url.lowercase()
     return l.contains(".m3u8") || l.contains(".mp4") ||
@@ -315,7 +258,6 @@ private fun PlayerContent(
     val context   = LocalContext.current
     val activity  = remember(context) { context.findActivity() }
     val safeUrl   = remember(url) { url.takeIf { Server2.isAllowedUrl(it) } }
-    val extPlayer = remember { context.installedExtPlayer() }
     val scope     = rememberCoroutineScope()
 
     // Settings
@@ -412,17 +354,23 @@ private fun PlayerContent(
             .apply { if (sUrl.contains(".m3u8")) setMimeType(MimeTypes.APPLICATION_M3U8) }
             .build()
 
-        if (sUrl.contains(".m3u8")) {
-            exoPlayer.setMediaSource(
-                HlsMediaSource.Factory(
-                    DefaultDataSource.Factory(context, dataSourceFactory)
-                ).createMediaSource(mediaItem)
-            )
-        } else {
-            exoPlayer.setMediaItem(mediaItem)
+        try {
+            if (sUrl.contains(".m3u8")) {
+                exoPlayer.setMediaSource(
+                    HlsMediaSource.Factory(
+                        DefaultDataSource.Factory(context, dataSourceFactory)
+                    ).createMediaSource(mediaItem)
+                )
+            } else {
+                exoPlayer.setMediaItem(mediaItem)
+            }
+            exoPlayer.prepare()
+            showControls()
+        } catch (e: Exception) {
+            // e.g. a stream type without a media-source factory: show the error screen instead of crashing.
+            android.util.Log.w("CinemaPlayer", "Could not start playback", e)
+            state = PlayerState.Error("پخش این ویدیو انجام نشد.\nدوباره تلاش کنید.")
         }
-        exoPlayer.prepare()
-        showControls()
     }
 
     fun retryExtract() {
@@ -452,7 +400,7 @@ private fun PlayerContent(
             }
             override fun onPlayerError(e: PlaybackException) {
                 android.util.Log.w("CinemaPlayer", "Playback error: ${e.errorCodeName}", e)
-                state = PlayerState.Error("پخش این ویدیو انجام نشد.\nدوباره تلاش کنید یا از مرورگر یا پلیر دیگر استفاده کنید.")
+                state = PlayerState.Error("پخش این ویدیو انجام نشد.\nدوباره تلاش کنید.")
             }
         }
         exoPlayer.addListener(listener)
@@ -945,56 +893,9 @@ private fun PlayerContent(
                                 trackColor = Color(0x44FFFFFF)
                             )
                         }
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            streamUrl?.let { sUrl ->
-                                PlayerActionChip(Icons.Rounded.Download, "دانلود") {
-                                    context.enqueueDownload(sUrl, title)
-                                }
-                                PlayerActionChip(Icons.Rounded.ContentCopy, "کپی لینک") {
-                                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                                    cm.setPrimaryClip(ClipData.newPlainText("stream_url", sUrl))
-                                }
-                            }
-                            if (extPlayer != null) {
-                                PlayerActionChip(Icons.Rounded.PlayArrow, extPlayer.label) {
-                                    val vid = streamUrl ?: safeUrl ?: return@PlayerActionChip
-                                    if (!context.openInExtPlayer(vid, title, extPlayer.pkg))
-                                        context.openWithChooser(vid)
-                                }
-                            }
-                            if (safeUrl != null) {
-                                PlayerActionChip(Icons.AutoMirrored.Rounded.OpenInNew, "مرورگر") {
-                                    runCatching {
-                                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(safeUrl)))
-                                    }
-                                }
-                            }
-                        }
                     }
                 }
             }
         }
-    }
-}
-
-// ── UI helpers ────────────────────────────────────────────────────────────────
-
-@Composable
-private fun PlayerActionChip(icon: ImageVector, label: String, onClick: () -> Unit) {
-    Row(
-        modifier = Modifier
-            .minimumInteractiveComponentSize()
-            .pressable(pressedScale = 0.95f, onClick = onClick)
-            .glassSurface(CinemaShapes.pill, GlassLevel.Subtle)
-            .padding(horizontal = 14.dp, vertical = 8.dp),
-        verticalAlignment     = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp)
-    ) {
-        Icon(icon, null, tint = CinemaText, modifier = Modifier.size(16.dp))
-        Text(label, color = CinemaText, style = MaterialTheme.typography.labelMedium, maxLines = 1)
     }
 }
