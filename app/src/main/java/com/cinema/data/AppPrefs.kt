@@ -48,6 +48,10 @@ object AppPrefs {
     private const val KEY_SKIP_INTRO       = "skip_intro"
     private const val KEY_GESTURE_SEEK     = "gesture_seek"
     private const val KEY_SEEK_SECONDS     = "seek_seconds"
+    private const val KEY_POSTER_SIZE      = "poster_size"
+    private const val KEY_SHOW_RATINGS     = "show_ratings"
+    private const val KEY_HAPTICS          = "haptics"
+    private const val KEY_SHOW_REMAINING   = "show_remaining"
 
     private fun prefs(context: Context) =
         context.applicationContext.getSharedPreferences(FILE, Context.MODE_PRIVATE)
@@ -124,5 +128,41 @@ object AppPrefs {
 
     fun setSeekSeconds(context: Context, v: Int) {
         prefs(context).edit().putInt(KEY_SEEK_SECONDS, v).apply()
+    }
+
+    // ── Appearance ────────────────────────────────────────────────────────
+    fun posterSize(context: Context): Int = prefs(context).getInt(KEY_POSTER_SIZE, 1).coerceIn(0, 2)
+
+    fun setPosterSize(context: Context, v: Int) {
+        prefs(context).edit().putInt(KEY_POSTER_SIZE, v.coerceIn(0, 2)).apply()
+        UiPrefs.posterSize = v.coerceIn(0, 2)
+    }
+
+    fun showRatings(context: Context): Boolean = prefs(context).getBoolean(KEY_SHOW_RATINGS, true)
+
+    fun setShowRatings(context: Context, v: Boolean) {
+        prefs(context).edit().putBoolean(KEY_SHOW_RATINGS, v).apply()
+        UiPrefs.showRatings = v
+    }
+
+    fun haptics(context: Context): Boolean = prefs(context).getBoolean(KEY_HAPTICS, true)
+
+    fun setHaptics(context: Context, v: Boolean) {
+        prefs(context).edit().putBoolean(KEY_HAPTICS, v).apply()
+        UiPrefs.haptics = v
+    }
+
+    // ── Player: show remaining time instead of total duration ─────────────
+    fun showRemaining(context: Context): Boolean = prefs(context).getBoolean(KEY_SHOW_REMAINING, false)
+
+    fun setShowRemaining(context: Context, v: Boolean) {
+        prefs(context).edit().putBoolean(KEY_SHOW_REMAINING, v).apply()
+    }
+
+    // ── Reset ─────────────────────────────────────────────────────────────
+    /** Resets every user setting to its default. The fixed TMDB key is not a setting and is unaffected. */
+    fun resetAll(context: Context) {
+        prefs(context).edit().clear().apply()
+        UiPrefs.load(context)
     }
 }
