@@ -175,7 +175,7 @@ class ExploreViewModel : ViewModel() {
     private val _state = MutableStateFlow(ExploreUiState())
     val state: StateFlow<ExploreUiState> = _state.asStateFlow()
 
-    private var lang = "fa-IR"
+    private var lang = "en-US"
     private var tab = HomeTab.MOVIES
     private var started = false
     private val loadedTabs = mutableSetOf<HomeTab>()
