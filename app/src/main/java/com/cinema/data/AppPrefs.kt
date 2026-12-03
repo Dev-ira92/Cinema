@@ -76,7 +76,7 @@ object AppPrefs {
 
     // ── Subtitle language ─────────────────────────────────────────────────
     fun subtitleLang(context: Context): String =
-        prefs(context).getString(KEY_SUBTITLE_LANG, "fa") ?: "fa"
+        prefs(context).getString(KEY_SUBTITLE_LANG, "en") ?: "en"
 
     fun setSubtitleLang(context: Context, code: String) {
         prefs(context).edit().putString(KEY_SUBTITLE_LANG, code).apply()
@@ -84,7 +84,7 @@ object AppPrefs {
 
     // ── Content language ──────────────────────────────────────────────────
     fun contentLang(context: Context): String =
-        prefs(context).getString(KEY_CONTENT_LANG, "fa-IR") ?: "fa-IR"
+        prefs(context).getString(KEY_CONTENT_LANG, "en-US") ?: "en-US"
 
     fun setContentLang(context: Context, code: String) {
         prefs(context).edit().putString(KEY_CONTENT_LANG, code).apply()
