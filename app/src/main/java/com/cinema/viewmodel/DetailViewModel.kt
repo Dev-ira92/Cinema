@@ -34,6 +34,9 @@ data class DetailUiState(
 class DetailViewModel : ViewModel() {
 
     private val _state = MutableStateFlow(DetailUiState())
+    /** TMDB content language (set by the screen from Settings before load). */
+    var language: String = "en-US"
+
     val state: StateFlow<DetailUiState> = _state.asStateFlow()
 
     private var loadedToken : String? = null
@@ -60,11 +63,11 @@ class DetailViewModel : ViewModel() {
                     ?: throw IllegalStateException("This title was not found on TMDB.")
                 tmdbId = id
 
-                val details = if (isTv) api.tv(id, "fa-IR", "credits")
-                              else      api.movie(id, "fa-IR", "credits")
+                val details = if (isTv) api.tv(id, language, "credits")
+                              else      api.movie(id, language, "credits")
 
                 var overview = details.overview?.trim().orEmpty()
-                var english  = false
+                var english  = language.startsWith("en") && overview.isNotBlank()
                 if (overview.isBlank()) {
                     val fallback = if (isTv) api.tv(id, "en-US", "")
                                    else      api.movie(id, "en-US", "")
