@@ -151,11 +151,7 @@ fun DetailScreen(
     var plotExpanded by rememberSaveable { mutableStateOf(false) }
     var plotOverflow by remember { mutableStateOf(false) }
 
-    // Download-link sheet (torrent/magnet, movies only)
     var showDownload by remember { mutableStateOf(false) }
-    var torrents     by remember { mutableStateOf<List<TorrentOption>?>(null) }
-    var torrentsBusy by remember { mutableStateOf(false) }
-    var torrentsTry  by remember { mutableStateOf(0) }
 
     val details = state.details
 
@@ -172,15 +168,6 @@ fun DetailScreen(
                 imdbId = fetchImdbId(tmdb, item.isTv, apiKey)
             }
             lookupDone = true
-        }
-    }
-
-    LaunchedEffect(showDownload, torrentsTry, imdbId) {
-        val id = imdbId
-        if (showDownload && !item.isTv && id != null) {
-            torrentsBusy = true
-            torrents = TorrentApi.forMovie(id, item.title)
-            torrentsBusy = false
         }
     }
 
@@ -441,7 +428,7 @@ fun DetailScreen(
                     icon = Icons.Rounded.Download,
                     style = GlassButtonStyle.Glass,
                     height = 50.dp,
-                    onClick = { torrents = null; torrentsTry++; showDownload = true },
+                    onClick = { showDownload = true },
                     modifier = Modifier.fillMaxWidth()
                 )
 
@@ -568,84 +555,15 @@ fun DetailScreen(
         }
     }
     if (showDownload) {
-        GlassBottomSheet(onDismiss = { showDownload = false }, title = "لینک دانلود") {
-            val ctx = LocalContext.current
-            val list = torrents
-            when {
-                item.isTv -> DownloadMessage("لینک دانلود فعلاً فقط برای فیلم‌ها در دسترس است.")
-                imdbId == null && !lookupDone -> GlassLoading(label = "در حال آماده‌سازی…")
-                imdbId == null -> DownloadMessage("شناسه IMDb این فیلم پیدا نشد.")
-                torrentsBusy -> GlassLoading(label = "در حال جستجوی لینک…")
-                list == null -> {
-                    DownloadMessage("اتصال به منبع دانلود برقرار نشد.")
-                    GlassButton(
-                        text = "تلاش مجدد",
-                        onClick = { torrentsTry++ },
-                        style = GlassButtonStyle.Glass,
-                        height = 48.dp,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-                list.orEmpty().isEmpty() -> DownloadMessage("برای این فیلم لینکی پیدا نشد.")
-                else -> {
-                    Text(
-                        "با یک برنامه‌ی تورنت (مثل µTorrent یا LibreTorrent) باز می‌شود.",
-                        color = CinemaMuted,
-                        style = MaterialTheme.typography.bodySmall,
-                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
-                    )
-                    list.orEmpty().forEach { opt ->
-                        GlassPanel(
-                            contentPadding = androidx.compose.foundation.layout.PaddingValues(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 8.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Column(Modifier.weight(1f)) {
-                                    Text(
-                                        "${opt.quality}  ·  ${opt.type}",
-                                        color = CinemaText,
-                                        style = MaterialTheme.typography.titleSmall.copy(textDirection = TextDirection.Ltr)
-                                    )
-                                    Text(
-                                        "${opt.size}  ·  ${opt.seeds} سید",
-                                        color = CinemaHint,
-                                        style = MaterialTheme.typography.bodySmall
-                                    )
-                                }
-                                GlassIconButton(
-                                    icon = Icons.Rounded.ContentCopy,
-                                    contentDescription = "کپی لینک",
-                                    onClick = {
-                                        val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                                        cm.setPrimaryClip(ClipData.newPlainText("magnet", opt.magnet))
-                                        Toast.makeText(ctx, "لینک کپی شد", Toast.LENGTH_SHORT).show()
-                                    }
-                                )
-                                GlassIconButton(
-                                    icon = Icons.Rounded.Download,
-                                    contentDescription = "دانلود ${opt.quality}",
-                                    selected = true,
-                                    onClick = {
-                                        val ok = runCatching {
-                                            ctx.startActivity(
-                                                Intent(Intent.ACTION_VIEW, Uri.parse(opt.magnet))
-                                                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                            )
-                                        }.isSuccess
-                                        if (!ok) Toast.makeText(
-                                            ctx, "برنامه‌ی تورنت نصب نیست. لینک را کپی کنید.", Toast.LENGTH_LONG
-                                        ).show()
-                                    }
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        }
+        DownloadSheet(
+            item = item,
+            imdbId = imdbId,
+            lookupDone = lookupDone,
+            watchUrl = watchUrl,
+            playTitle = if (item.isTv) "${item.title} S${selectedSeason}E${selectedEpisode}" else item.title,
+            onPlay = onPlay,
+            onDismiss = { showDownload = false }
+        )
     }
 }
 
@@ -683,15 +601,4 @@ private fun PeopleSection(
             }
         }
     }
-}
-
-@Composable
-private fun DownloadMessage(text: String) {
-    Text(
-        text,
-        color = CinemaMuted,
-        style = MaterialTheme.typography.bodyMedium,
-        textAlign = TextAlign.Center,
-        modifier = Modifier.fillMaxWidth().padding(vertical = 16.dp)
-    )
 }

@@ -30,6 +30,7 @@ import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -38,6 +39,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDirection
@@ -46,9 +48,12 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import coil.compose.AsyncImage
+import com.cinema.data.AppPrefs
+import com.cinema.data.api.WikiApi
 import com.cinema.data.api.tmdbImage
 import com.cinema.data.model.MediaItem
 import com.cinema.ui.components.CinemaBackdrop
+import com.cinema.ui.components.GlassChip
 import com.cinema.ui.components.GlassBorderBrush
 import com.cinema.ui.components.GlassIconButton
 import com.cinema.ui.components.GlassLevel
@@ -78,10 +83,25 @@ fun PersonScreen(
     val state by vm.state.collectAsStateWithLifecycle()
     var bioExpanded by rememberSaveable { mutableStateOf(false) }
     var bioOverflow by rememberSaveable { mutableStateOf(false) }
+    var showAllWorks by rememberSaveable { mutableStateOf(false) }
+    val context = LocalContext.current
+    var wiki by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(personId) { vm.load(personId) }
 
     val person = state.person
+
+    // "Who is this?" – short Wikipedia intro (content language first, English as fallback).
+    LaunchedEffect(person?.name) {
+        val name = person?.name ?: return@LaunchedEffect
+        val dept = person.knownForDepartment.orEmpty()
+        val fa = AppPrefs.contentLang(context).startsWith("fa")
+        val faHint = when (dept) { "Acting" -> "بازیگر"; "Directing" -> "کارگردان"; "Writing" -> "نویسنده"; else -> "" }
+        val enHint = when (dept) { "Acting" -> "actor"; "Directing" -> "film director"; "Writing" -> "screenwriter"; else -> "" }
+        wiki = (if (fa) WikiApi.summary(name, "fa", faHint) else null) ?: WikiApi.summary(name, "en", enHint)
+    }
+
+    val works = if (showAllWorks) state.titles else state.titles.take(12)
 
     CinemaBackdrop(Modifier.fillMaxSize()) {
         Column(
@@ -99,7 +119,7 @@ fun PersonScreen(
 
             // One scrolling grid: profile card + biography + filmography.
             MediaGrid(
-                list       = state.titles,
+                list       = works,
                 itemKey    = { it.key },
                 loading    = state.loading,
                 error      = state.error,
@@ -117,13 +137,14 @@ fun PersonScreen(
                         )
                     }
                     val bio = person?.biography?.trim().orEmpty()
-                    if (bio.isNotEmpty()) {
+                    val intro = wiki ?: bio
+                    if (intro.isNotEmpty()) {
                         item(span = { GridItemSpan(maxLineSpan) }) {
                             GlassPanel {
-                                GlassSectionHeader("زندگی‌نامه")
+                                GlassSectionHeader("معرفی")
                                 Spacer(Modifier.height(10.dp))
                                 Text(
-                                    text = bio,
+                                    text = intro,
                                     color = CinemaMuted,
                                     style = MaterialTheme.typography.bodyMedium.copy(textDirection = TextDirection.Content),
                                     maxLines = if (bioExpanded) Int.MAX_VALUE else 4,
@@ -152,11 +173,27 @@ fun PersonScreen(
                                         )
                                     }
                                 }
+                                if (wiki != null) {
+                                    Text("منبع: Wikipedia", color = CinemaHint, style = MaterialTheme.typography.labelSmall)
+                                }
                             }
                         }
                     }
                     if (state.titles.isNotEmpty()) {
-                        item(span = { GridItemSpan(maxLineSpan) }) { GlassSectionHeader("آثار") }
+                        item(span = { GridItemSpan(maxLineSpan) }) {
+                            GlassSectionHeader(
+                                title = "آثار برجسته",
+                                trailing = if (state.titles.size > 12) {
+                                    {
+                                        GlassChip(
+                                            label = if (showAllWorks) "نمایش کمتر" else "همه (${state.titles.size})",
+                                            selected = showAllWorks,
+                                            onClick = { showAllWorks = !showAllWorks }
+                                        )
+                                    }
+                                } else null
+                            )
+                        }
                     }
                 }
             ) { item -> PosterCard(item, onTitleClick) }

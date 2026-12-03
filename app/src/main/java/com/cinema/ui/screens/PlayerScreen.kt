@@ -167,7 +167,7 @@ private data class GestureHint(
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
-private fun isStreamUrl(url: String): Boolean {
+internal fun isStreamUrl(url: String): Boolean {
     val l = url.lowercase()
     return l.contains(".m3u8") || l.contains(".mp4") ||
         l.contains(".mkv")  || l.contains(".ts?")  ||
@@ -192,12 +192,12 @@ private fun formatTime(ms: Long): String {
 
 // ── JS Bridge ─────────────────────────────────────────────────────────────────
 
-private class JsBridge(private val onUrl: (String) -> Unit) {
+internal class JsBridge(private val onUrl: (String) -> Unit) {
     @JavascriptInterface
     fun postUrl(url: String) { onUrl(url) }
 }
 
-private val INTERCEPT_JS = """
+internal val INTERCEPT_JS = """
 (function() {
     var sent = {};
     function send(url) {
@@ -259,6 +259,7 @@ private fun PlayerContent(
     val context   = LocalContext.current
     val activity  = remember(context) { context.findActivity() }
     val safeUrl   = remember(url) { url.takeIf { Server2.isAllowedUrl(it) } }
+    val direct    = remember(url) { url.startsWith("https://archive.org/download/") }
     val scope     = rememberCoroutineScope()
 
     // Settings
@@ -458,6 +459,7 @@ private fun PlayerContent(
 
     // ── Extraction timeout ────────────────────────────────────────────────
     LaunchedEffect(extractTry) {
+        if (direct) { startPlayback(url); return@LaunchedEffect }
         if (safeUrl == null) { state = PlayerState.Error("آدرس پخش معتبر نیست."); return@LaunchedEffect }
         delay(25_000)
         if (state == PlayerState.Extracting)

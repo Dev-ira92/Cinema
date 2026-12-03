@@ -1,0 +1,402 @@
+package com.cinema.ui.screens
+
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.widget.Toast
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDirection
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.cinema.data.HlsDownloader
+import com.cinema.data.StreamExtractor
+import com.cinema.data.api.ArchiveApi
+import com.cinema.data.api.ArchiveDetail
+import com.cinema.data.api.ArchiveResult
+import com.cinema.data.api.ArchiveVideo
+import com.cinema.data.api.Server2
+import com.cinema.data.api.TorrentApi
+import com.cinema.data.api.TorrentOption
+import com.cinema.data.enqueueFileDownload
+import com.cinema.data.model.MediaItem
+import com.cinema.ui.components.GlassBottomSheet
+import com.cinema.ui.components.GlassButton
+import com.cinema.ui.components.GlassButtonStyle
+import com.cinema.ui.components.GlassChip
+import com.cinema.ui.components.GlassIconButton
+import com.cinema.ui.components.GlassLoading
+import com.cinema.ui.components.GlassPanel
+import com.cinema.ui.components.GlassSearchBar
+import com.cinema.ui.components.GlassSegmentedControl
+import com.cinema.ui.theme.CinemaGreen
+import com.cinema.ui.theme.CinemaHint
+import com.cinema.ui.theme.CinemaMuted
+import com.cinema.ui.theme.CinemaRed
+import com.cinema.ui.theme.CinemaText
+import kotlinx.coroutines.delay
+
+/**
+ * "Download link" sheet with three sources:
+ *  0. Main server  – the real video link of the server that plays the film (extracted on demand),
+ *  1. Internet Archive – public-domain films, direct files,
+ *  2. Torrent – magnet links (movies).
+ */
+@Composable
+fun DownloadSheet(
+    item: MediaItem,
+    imdbId: String?,
+    lookupDone: Boolean,
+    watchUrl: String?,
+    playTitle: String,
+    onPlay: (url: String, title: String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val ctx = LocalContext.current
+    var tab by remember { mutableStateOf(0) }
+
+    GlassBottomSheet(onDismiss = onDismiss, title = "لینک دانلود") {
+        GlassSegmentedControl(
+            options = listOf("سرور اصلی", "آرشیو", "تورنت"),
+            selectedIndex = tab,
+            onSelect = { tab = it },
+            modifier = Modifier.padding(bottom = 8.dp)
+        )
+        when (tab) {
+            0 -> MainServerTab(ctx, watchUrl, playTitle)
+            1 -> ArchiveTab(ctx, item, onPlay = { u, t -> onDismiss(); onPlay(u, t) })
+            else -> TorrentTab(ctx, item, imdbId, lookupDone)
+        }
+    }
+}
+
+// ── Tab 0: main server ────────────────────────────────────────────────────────
+
+@Composable
+private fun MainServerTab(ctx: Context, watchUrl: String?, title: String) {
+    var link by remember(watchUrl) { mutableStateOf<String?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    var failed by remember { mutableStateOf(false) }
+    var attempt by remember { mutableStateOf(0) }
+    val progress by HlsDownloader.state.collectAsState()
+
+    LaunchedEffect(watchUrl, attempt) {
+        if (watchUrl == null || link != null) return@LaunchedEffect
+        busy = true
+        failed = false
+        try {
+            link = StreamExtractor.extract(ctx, watchUrl)
+            failed = link == null
+        } finally {
+            busy = false
+        }
+    }
+
+    when {
+        watchUrl == null -> Note("این عنوان در سرور اصلی موجود نیست.")
+        busy -> {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
+                GlassLoading(label = "در حال یافتن لینک از سرور…")
+            }
+            Note("حدود ۱۰ تا ۲۵ ثانیه طول می‌کشد.")
+        }
+        failed -> {
+            Note("لینک پیدا نشد. ممکن است این عنوان فعلاً روی سرور نباشد.")
+            GlassButton("تلاش مجدد", { attempt++ }, icon = Icons.Rounded.Refresh,
+                style = GlassButtonStyle.Glass, height = 48.dp, modifier = Modifier.fillMaxWidth())
+        }
+        link != null -> {
+            val url = link.orEmpty()
+            val isHls = url.contains(".m3u8")
+            GlassPanel {
+                Text(
+                    if (isHls) "لینک HLS (m3u8)" else "لینک مستقیم ویدیو",
+                    color = CinemaText, style = MaterialTheme.typography.titleSmall
+                )
+                Text(
+                    url, color = CinemaHint,
+                    style = MaterialTheme.typography.bodySmall.copy(textDirection = TextDirection.Ltr),
+                    maxLines = 2, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(top = 4.dp)
+                )
+            }
+            GlassButton(
+                text = if (isHls) "دانلود داخل برنامه" else "دانلود",
+                icon = Icons.Rounded.Download,
+                enabled = !(isHls && HlsDownloader.isRunning),
+                modifier = Modifier.fillMaxWidth(),
+                onClick = {
+                    if (isHls) HlsDownloader.start(ctx, url, title)
+                    else {
+                        val ok = enqueueFileDownload(ctx, url, title, "https://${Server2.HOST}")
+                        toast(ctx, if (ok) "دانلود شروع شد" else "دانلود شروع نشد")
+                    }
+                }
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                GlassButton("کپی لینک", { copy(ctx, "stream", url) }, icon = Icons.Rounded.ContentCopy,
+                    style = GlassButtonStyle.Glass, height = 48.dp, modifier = Modifier.weight(1f))
+                GlassButton("باز کردن با…", {
+                    runCatching {
+                        ctx.startActivity(
+                            Intent.createChooser(
+                                Intent(Intent.ACTION_VIEW).setDataAndType(Uri.parse(url), "video/*"), "باز کردن با"
+                            ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        )
+                    }.onFailure { toast(ctx, "برنامه‌ای برای باز کردن پیدا نشد") }
+                }, icon = Icons.AutoMirrored.Rounded.OpenInNew,
+                    style = GlassButtonStyle.Glass, height = 48.dp, modifier = Modifier.weight(1f))
+            }
+            progress?.let { DownloadStatus(it) }
+            Note("بعضی برنامه‌های دیگر بدون هدر سرور نمی‌توانند این لینک را باز کنند؛ دانلود داخل برنامه مطمئن‌تر است.")
+        }
+    }
+}
+
+@Composable
+private fun DownloadStatus(p: com.cinema.data.DownloadProgress) {
+    GlassPanel {
+        when {
+            p.error != null -> {
+                Text(p.error, color = CinemaRed, style = MaterialTheme.typography.bodyMedium)
+                GlassButton("بستن", { HlsDownloader.clear() }, style = GlassButtonStyle.Glass,
+                    height = 44.dp, modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
+            }
+            p.finished -> {
+                Text("دانلود تمام شد", color = CinemaGreen, style = MaterialTheme.typography.titleSmall)
+                Text(
+                    "ذخیره شد: ${p.savedAs.orEmpty()}", color = CinemaMuted,
+                    style = MaterialTheme.typography.bodySmall.copy(textDirection = TextDirection.Ltr)
+                )
+                GlassButton("بستن", { HlsDownloader.clear() }, style = GlassButtonStyle.Glass,
+                    height = 44.dp, modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
+            }
+            else -> {
+                Text("در حال دانلود…", color = CinemaText, style = MaterialTheme.typography.titleSmall)
+                LinearProgressIndicator(
+                    progress = { if (p.total > 0) p.done / p.total.toFloat() else 0f },
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                    color = com.cinema.ui.theme.CinemaPrimary,
+                    trackColor = Color(0x33FFFFFF)
+                )
+                Text("${p.done} از ${p.total} قطعه", color = CinemaHint, style = MaterialTheme.typography.bodySmall)
+                GlassButton("لغو", { HlsDownloader.cancel() }, style = GlassButtonStyle.Glass,
+                    height = 44.dp, modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
+            }
+        }
+    }
+}
+
+// ── Tab 1: Internet Archive ───────────────────────────────────────────────────
+
+@Composable
+private fun ArchiveTab(ctx: Context, item: MediaItem, onPlay: (String, String) -> Unit) {
+    var query by remember { mutableStateOf(item.title) }
+    var results by remember { mutableStateOf<List<ArchiveResult>?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    var failed by remember { mutableStateOf(false) }
+    var attempt by remember { mutableStateOf(0) }
+    var selected by remember { mutableStateOf<ArchiveResult?>(null) }
+    var detail by remember { mutableStateOf<ArchiveDetail?>(null) }
+    var detailBusy by remember { mutableStateOf(false) }
+
+    LaunchedEffect(query, attempt) {
+        if (selected != null) return@LaunchedEffect
+        delay(500)
+        busy = true
+        try {
+            val r = ArchiveApi.search(query, item.year)
+            results = r
+            failed = r == null
+        } finally {
+            busy = false
+        }
+    }
+    LaunchedEffect(selected) {
+        val s = selected ?: return@LaunchedEffect
+        detail = null
+        detailBusy = true
+        try { detail = ArchiveApi.details(s.id) } finally { detailBusy = false }
+    }
+
+    val sel = selected
+    if (sel == null) {
+        GlassSearchBar(query, { query = it }, "جستجو در Internet Archive", loading = busy)
+        val list = results
+        when {
+            failed -> {
+                Note("اتصال به آرشیو برقرار نشد.")
+                GlassButton("تلاش مجدد", { attempt++ }, icon = Icons.Rounded.Refresh,
+                    style = GlassButtonStyle.Glass, height = 48.dp, modifier = Modifier.fillMaxWidth())
+            }
+            !busy && list != null && list.isEmpty() ->
+                Note("چیزی در آرشیو پیدا نشد. آرشیو بیشتر فیلم‌های قدیمی و دامنه‌ی عمومی را دارد؛ عبارت دیگری امتحان کنید.")
+            else -> list.orEmpty().forEach { r ->
+                GlassPanel(
+                    onClick = { selected = r },
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp)
+                ) {
+                    Text(
+                        r.title, color = CinemaText,
+                        style = MaterialTheme.typography.titleSmall.copy(textDirection = TextDirection.Content),
+                        maxLines = 2, overflow = TextOverflow.Ellipsis
+                    )
+                    if (r.year.isNotBlank()) Text(r.year, color = CinemaHint, style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        }
+    } else {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            GlassChip("بازگشت", false, { selected = null; detail = null })
+            Text(sel.title, color = CinemaText, style = MaterialTheme.typography.titleSmall, maxLines = 1,
+                overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+        }
+        val d = detail
+        when {
+            detailBusy -> Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) { GlassLoading() }
+            d == null -> Note("فهرست فایل‌ها بارگذاری نشد.")
+            d.videos.isEmpty() -> Note("فایل ویدیویی قابل پخش پیدا نشد.")
+            else -> {
+                d.videos.forEach { v -> FileRow(ctx, v, play = { onPlay(v.url, sel.title) }) }
+                if (d.subtitles.isNotEmpty()) {
+                    Text("زیرنویس‌ها", color = CinemaMuted, style = MaterialTheme.typography.labelLarge,
+                        modifier = Modifier.padding(top = 6.dp))
+                    d.subtitles.forEach { s -> FileRow(ctx, s, play = null) }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FileRow(ctx: Context, v: ArchiveVideo, play: (() -> Unit)?) {
+    GlassPanel(contentPadding = PaddingValues(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 8.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            Column(Modifier.weight(1f)) {
+                Text(
+                    v.name.substringAfterLast('/'), color = CinemaText,
+                    style = MaterialTheme.typography.bodyMedium.copy(textDirection = TextDirection.Ltr),
+                    maxLines = 2, overflow = TextOverflow.Ellipsis
+                )
+                Text(sizeText(v.size), color = CinemaHint, style = MaterialTheme.typography.bodySmall)
+            }
+            if (play != null) {
+                GlassIconButton(Icons.Rounded.PlayArrow, "پخش", play, selected = true)
+            }
+            GlassIconButton(Icons.Rounded.Download, "دانلود", {
+                val ok = enqueueFileDownload(ctx, v.url, v.name.substringAfterLast('/').substringBeforeLast('.'))
+                toast(ctx, if (ok) "دانلود شروع شد" else "دانلود شروع نشد")
+            })
+            GlassIconButton(Icons.Rounded.ContentCopy, "کپی لینک", { copy(ctx, "archive", v.url) })
+        }
+    }
+}
+
+// ── Tab 2: torrent (magnet) ───────────────────────────────────────────────────
+
+@Composable
+private fun TorrentTab(ctx: Context, item: MediaItem, imdbId: String?, lookupDone: Boolean) {
+    var list by remember { mutableStateOf<List<TorrentOption>?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    var attempt by remember { mutableStateOf(0) }
+
+    LaunchedEffect(imdbId, attempt) {
+        val id = imdbId ?: return@LaunchedEffect
+        if (item.isTv) return@LaunchedEffect
+        busy = true
+        try { list = TorrentApi.forMovie(id, item.title) } finally { busy = false }
+    }
+
+    when {
+        item.isTv -> Note("لینک تورنت فعلاً فقط برای فیلم‌ها در دسترس است.")
+        imdbId == null && !lookupDone -> Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) { GlassLoading() }
+        imdbId == null -> Note("شناسه IMDb این فیلم پیدا نشد.")
+        busy -> Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) { GlassLoading(label = "در حال جستجو…") }
+        list == null -> {
+            Note("اتصال به منبع تورنت برقرار نشد.")
+            GlassButton("تلاش مجدد", { attempt++ }, icon = Icons.Rounded.Refresh,
+                style = GlassButtonStyle.Glass, height = 48.dp, modifier = Modifier.fillMaxWidth())
+        }
+        list.orEmpty().isEmpty() -> Note("برای این فیلم لینکی پیدا نشد.")
+        else -> {
+            Text(
+                "با یک برنامه‌ی تورنت (مثل µTorrent یا LibreTorrent) باز می‌شود.",
+                color = CinemaMuted, style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.padding(horizontal = 4.dp)
+            )
+            list.orEmpty().forEach { opt ->
+                GlassPanel(contentPadding = PaddingValues(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 8.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Column(Modifier.weight(1f)) {
+                            Text("${opt.quality}  ·  ${opt.type}", color = CinemaText,
+                                style = MaterialTheme.typography.titleSmall.copy(textDirection = TextDirection.Ltr))
+                            Text("${opt.size}  ·  ${opt.seeds} سید", color = CinemaHint,
+                                style = MaterialTheme.typography.bodySmall)
+                        }
+                        GlassIconButton(Icons.Rounded.ContentCopy, "کپی لینک", { copy(ctx, "magnet", opt.magnet) })
+                        GlassIconButton(Icons.Rounded.Download, "دانلود ${opt.quality}", {
+                            val ok = runCatching {
+                                ctx.startActivity(
+                                    Intent(Intent.ACTION_VIEW, Uri.parse(opt.magnet)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                )
+                            }.isSuccess
+                            if (!ok) toast(ctx, "برنامه‌ی تورنت نصب نیست. لینک را کپی کنید.")
+                        }, selected = true)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ── helpers ───────────────────────────────────────────────────────────────────
+
+@Composable
+private fun Note(text: String) {
+    Text(
+        text, color = CinemaMuted, style = MaterialTheme.typography.bodyMedium,
+        textAlign = TextAlign.Center,
+        modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp, horizontal = 4.dp)
+    )
+}
+
+private fun toast(ctx: Context, text: String) = Toast.makeText(ctx, text, Toast.LENGTH_SHORT).show()
+
+private fun copy(ctx: Context, label: String, text: String) {
+    val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+    cm.setPrimaryClip(ClipData.newPlainText(label, text))
+    toast(ctx, "لینک کپی شد")
+}
+
+private fun sizeText(bytes: Long): String = when {
+    bytes <= 0 -> ""
+    bytes >= 1L shl 30 -> "%.1f GB".format(bytes / (1L shl 30).toDouble())
+    else -> "${bytes / (1L shl 20)} MB"
+}

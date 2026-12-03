@@ -71,6 +71,8 @@ import com.cinema.ui.components.MediaRail
 import com.cinema.ui.components.PosterCard
 import com.cinema.ui.components.SearchFilterSheet
 import com.cinema.ui.components.localizedDepartment
+import com.cinema.ui.theme.CinemaHint
+import com.cinema.ui.theme.CinemaMuted
 import com.cinema.ui.theme.CinemaOnPrimary
 import com.cinema.ui.theme.CinemaShapes
 import com.cinema.ui.theme.CinemaText
@@ -327,7 +329,27 @@ private fun ResultsContent(
                 onRetry    = vm::retry,
                 modifier   = Modifier.weight(1f),
                 header     = {
-                    if (state.people.isNotEmpty()) {
+                    val focus = state.focusPerson
+                    if (focus != null) {
+                        item(span = { GridItemSpan(maxLineSpan) }) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(14.dp)
+                            ) {
+                                GlassPersonCard(
+                                    name     = focus.name,
+                                    subtitle = localizedDepartment(focus.department),
+                                    photoUrl = focus.photoUrl,
+                                    onClick  = { onPersonClick(focus.id, focus.name) }
+                                )
+                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Text("آثار ${focus.name}", color = CinemaText, style = MaterialTheme.typography.titleMedium)
+                                    Text("${state.results.size} فیلم و سریال", color = CinemaMuted, style = MaterialTheme.typography.bodySmall)
+                                    Text("برای دیدن اطلاعات، روی عکس بزنید", color = CinemaHint, style = MaterialTheme.typography.labelSmall)
+                                }
+                            }
+                        }
+                    } else if (state.people.isNotEmpty()) {
                         item(span = { GridItemSpan(maxLineSpan) }) {
                             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                 GlassSectionHeader("بازیگران و عوامل")
