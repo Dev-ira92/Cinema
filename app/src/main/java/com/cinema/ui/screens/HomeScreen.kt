@@ -1,6 +1,11 @@
 package com.cinema.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -13,6 +18,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
@@ -121,7 +127,7 @@ fun HomeScreen(
                 GlassSearchBar(
                     query         = state.query,
                     onQueryChange = vm::onQueryChanged,
-                    placeholder   = if (isAnime) "جستجوی انیمه…" else "فیلم، سریال، بازیگر، ژانر، سال، کشور…",
+                    placeholder   = if (isAnime) "جستجوی انیمه…" else "جستجو: فیلم، بازیگر، ژانر، سال…",
                     loading       = textActive && state.searching,
                     onClear       = vm::clearSearch,
                     modifier      = Modifier.weight(1f)
@@ -137,12 +143,19 @@ fun HomeScreen(
                 }
             }
 
-            GlassSegmentedControl(
-                options       = listOf("فیلم", "سریال", "انیمه"),
-                selectedIndex = tab.ordinal,
-                onSelect      = { tab = HomeTab.values()[it] },
-                modifier      = Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 8.dp)
-            )
+            AnimatedVisibility(
+                visible = !searchActive,
+                enter   = fadeIn(tween(160)) + expandVertically(tween(200)),
+                exit    = fadeOut(tween(100)) + shrinkVertically(tween(160))
+            ) {
+                GlassSegmentedControl(
+                    options       = listOf("فیلم", "سریال", "انیمه"),
+                    selectedIndex = tab.ordinal,
+                    onSelect      = { tab = HomeTab.values()[it] },
+                    modifier      = Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 8.dp)
+                )
+            }
+            if (searchActive) Spacer(Modifier.height(8.dp))
 
             Crossfade(
                 targetState   = searchActive,
@@ -234,28 +247,6 @@ private fun RailsContent(
             else -> {
                 val isTv = tab == HomeTab.TV
                 val rails = if (isTv) state.tvRails else state.movieRails
-
-                item(key = "genres") {
-                    LazyRow(
-                        contentPadding = PaddingValues(horizontal = 16.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        items(ExploreData.genres) { g ->
-                            GlassChip(
-                                label = g.fa,
-                                selected = false,
-                                onClick = {
-                                    vm.setFilters(
-                                        SearchFilters(
-                                            type = if (isTv) TypeFilter.Tv else TypeFilter.Movie,
-                                            genre = g
-                                        )
-                                    )
-                                }
-                            )
-                        }
-                    }
-                }
 
                 val firstBlock = if (isTv) rails else rails.take(2)
                 items(firstBlock, key = { "m-" + it.key }) { rail ->
@@ -352,9 +343,6 @@ private fun ResultsContent(
                                 }
                             }
                         }
-                    }
-                    if (state.results.isNotEmpty()) {
-                        item(span = { GridItemSpan(maxLineSpan) }) { GlassSectionHeader("فیلم و سریال") }
                     }
                 }
             ) { item -> PosterCard(item, onMediaClick, showType = true) }

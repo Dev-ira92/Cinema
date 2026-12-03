@@ -160,6 +160,7 @@ fun DetailScreen(
     val details = state.details
 
     LaunchedEffect(item.tmdbId, item.imdbId, item.isTv, apiKey) {
+        vm.language = AppPrefs.contentLang(context)
         vm.load(item.tmdbId, item.imdbId, item.isTv, apiKey)
     }
 

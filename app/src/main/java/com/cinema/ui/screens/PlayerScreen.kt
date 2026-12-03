@@ -139,6 +139,7 @@ import com.cinema.ui.theme.CinemaMuted
 import com.cinema.ui.theme.CinemaOnPrimary
 import com.cinema.ui.theme.CinemaPrimary
 import com.cinema.ui.theme.CinemaText
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
@@ -296,11 +297,15 @@ private fun PlayerContent(
     }
 
     val webView = remember { mutableStateOf<WebView?>(null) }
+    var webMode by remember { mutableStateOf(false) }   // compatibility mode: show the embed page itself
 
-    // Auto-hide controls
+    // Auto-hide controls: one timer (a new interaction restarts it), never hides while seeking or in a menu.
+    val hideJob = remember { arrayOfNulls<Job>(1) }
     fun resetHideTimer() {
-        scope.launch {
-            delay(3500)
+        hideJob[0]?.cancel()
+        hideJob[0] = scope.launch {
+            delay(5000)
+            while (isSeeking || showSpeedMenu) delay(500)
             controlsVisible = false
         }
     }
@@ -366,6 +371,7 @@ private fun PlayerContent(
                 exoPlayer.setMediaItem(mediaItem)
             }
             exoPlayer.prepare()
+            webView.value?.let { w -> w.stopLoading(); w.loadUrl("about:blank"); w.onPause() }
             showControls()
         } catch (e: Exception) {
             // e.g. a stream type without a media-source factory: show the error screen instead of crashing.
@@ -375,10 +381,18 @@ private fun PlayerContent(
     }
 
     fun retryExtract() {
+        val wasPlaying = streamUrl != null
         streamUrl  = null
         state      = PlayerState.Extracting
         extractTry++
-        webView.value?.loadUrl(safeUrl ?: return)
+        val wv = webView.value
+        if (wasPlaying) {
+            // The old WebView was detached when playback started: drop it, a fresh one is created.
+            wv?.let { it.stopLoading(); it.loadUrl("about:blank"); it.destroy() }
+            webView.value = null
+        } else {
+            wv?.loadUrl(safeUrl ?: return)
+        }
     }
 
     // ── ExoPlayer listener ────────────────────────────────────────────────
@@ -458,7 +472,7 @@ private fun PlayerContent(
     ) {
 
         // ── Hidden WebView ────────────────────────────────────────────────
-        if (safeUrl != null && streamUrl == null) {
+        if (safeUrl != null && streamUrl == null && !webMode) {
             AndroidView(
                 factory = { ctx ->
                     WebView(ctx).also { wv ->
@@ -701,6 +715,17 @@ private fun PlayerContent(
                         if (safeUrl != null) {
                             Spacer(Modifier.height(12.dp))
                             GlassButton(
+                                text = "پخش در حالت سازگار",
+                                icon = Icons.Rounded.PlayArrow,
+                                height = 52.dp,
+                                modifier = Modifier.widthIn(max = 400.dp).fillMaxWidth(),
+                                onClick = {
+                                    exoPlayer.pause()
+                                    webMode = true
+                                }
+                            )
+                            Spacer(Modifier.height(10.dp))
+                            GlassButton(
                                 text = "باز کردن در مرورگر",
                                 icon = Icons.AutoMirrored.Rounded.OpenInNew,
                                 style = GlassButtonStyle.Glass,
@@ -716,6 +741,11 @@ private fun PlayerContent(
                     }
                 }
             }
+        }
+
+        // ── Compatibility mode: the embed page itself (works like the browser) ──
+        if (webMode && safeUrl != null) {
+            CompatWebPlayer(url = safeUrl, onBack = { webMode = false })
         }
 
         // ── Controls overlay ──────────────────────────────────────────────
@@ -805,6 +835,7 @@ private fun PlayerContent(
                                         (exoPlayer.currentPosition - seekSec * 1000L).coerceAtLeast(0)
                                     )
                                     gestureHint = GestureHint("−${seekSec}s", Icons.Rounded.FastRewind, HintSide.Left)
+                                    showControls()
                                 }
                             )
                             GlassIconButton(
@@ -815,6 +846,7 @@ private fun PlayerContent(
                                 level = GlassLevel.Elevated,
                                 onClick = {
                                     if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
+                                    showControls()
                                 }
                             )
                             GlassIconButton(
@@ -827,6 +859,7 @@ private fun PlayerContent(
                                         (exoPlayer.currentPosition + seekSec * 1000L).coerceAtMost(duration)
                                     )
                                     gestureHint = GestureHint("+${seekSec}s", Icons.Rounded.FastForward, HintSide.Right)
+                                    showControls()
                                 }
                             )
                         }
@@ -872,10 +905,12 @@ private fun PlayerContent(
                                 onValueChange = { v ->
                                     isSeeking    = true
                                     seekPosition = v
+                                    controlsVisible = true
                                 },
                                 onValueChangeFinished = {
                                     exoPlayer.seekTo((seekPosition * duration).toLong())
                                     isSeeking = false
+                                    showControls()
                                 },
                                 colors = SliderDefaults.colors(
                                     thumbColor         = CinemaPrimaryLight,
@@ -900,6 +935,80 @@ private fun PlayerContent(
                     }
                 }
             }
+        }
+    }
+}
+
+/**
+ * Fallback for streams ExoPlayer cannot play: shows the embed page in a WebView, the same way a browser would.
+ * Fullscreen requests from the page's own player are supported.
+ */
+@SuppressLint("SetJavaScriptEnabled")
+@Composable
+private fun CompatWebPlayer(url: String, onBack: () -> Unit) {
+    var customView by remember { mutableStateOf<View?>(null) }
+    var customCallback by remember { mutableStateOf<WebChromeClient.CustomViewCallback?>(null) }
+    val web = remember { mutableStateOf<WebView?>(null) }
+
+    BackHandler {
+        if (customView != null) {
+            customCallback?.onCustomViewHidden()
+            customView = null
+        } else onBack()
+    }
+    DisposableEffect(Unit) {
+        onDispose {
+            web.value?.let { it.stopLoading(); it.loadUrl("about:blank"); it.destroy() }
+            web.value = null
+        }
+    }
+
+    Box(Modifier.fillMaxSize().background(Color.Black)) {
+        AndroidView(
+            factory = { ctx ->
+                WebView(ctx).also { wv ->
+                    wv.settings.apply {
+                        javaScriptEnabled = true
+                        domStorageEnabled = true
+                        mediaPlaybackRequiresUserGesture = false
+                        mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+                        userAgentString = WebSettings.getDefaultUserAgent(ctx)
+                            .replace("; wv", "").replace(" Version/4.0", "")
+                    }
+                    wv.setBackgroundColor(android.graphics.Color.BLACK)
+                    wv.webChromeClient = object : WebChromeClient() {
+                        override fun onShowCustomView(view: View?, callback: CustomViewCallback?) {
+                            customView = view
+                            customCallback = callback
+                        }
+                        override fun onHideCustomView() {
+                            customView = null
+                            customCallback = null
+                        }
+                    }
+                    wv.webViewClient = object : WebViewClient() {
+                        override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
+                            val u = request?.url?.toString() ?: return true
+                            return !Server2.isAllowedUrl(u)   // block redirects away from the player host
+                        }
+                    }
+                    web.value = wv
+                    wv.loadUrl(url)
+                }
+            },
+            modifier = Modifier.fillMaxSize()
+        )
+        customView?.let { v ->
+            AndroidView(factory = { v }, modifier = Modifier.fillMaxSize().background(Color.Black))
+        }
+        if (customView == null) {
+            GlassIconButton(
+                icon = Icons.AutoMirrored.Rounded.ArrowBack,
+                contentDescription = "بازگشت",
+                level = GlassLevel.OnImage,
+                onClick = onBack,
+                modifier = Modifier.align(Alignment.TopStart).systemBarsPadding().padding(8.dp)
+            )
         }
     }
 }
