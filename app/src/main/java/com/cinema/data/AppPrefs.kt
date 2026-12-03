@@ -166,3 +166,4 @@ object AppPrefs {
         UiPrefs.load(context)
     }
 }
+
