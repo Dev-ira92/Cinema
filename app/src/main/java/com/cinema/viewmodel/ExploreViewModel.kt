@@ -134,6 +134,8 @@ data class ExploreUiState(
     val results     : List<MediaItem>       = emptyList(),
     val animeResults: List<AnimeItem>       = emptyList(),
     val people      : List<PersonItem>      = emptyList(),
+    /** Set when the query is clearly one person's name: results are that person's filmography. */
+    val focusPerson : PersonItem?           = null,
     val error       : String?               = null,
     val searched    : Boolean               = false,
     val endReached  : Boolean               = false
@@ -334,14 +336,14 @@ class ExploreViewModel : ViewModel() {
             _state.update {
                 it.copy(
                     searching = false, loadingMore = false, results = emptyList(), animeResults = emptyList(),
-                    people = emptyList(), error = null, searched = false, endReached = false
+                    people = emptyList(), focusPerson = null, error = null, searched = false, endReached = false
                 )
             }
             return
         }
         _state.update {
             it.copy(searching = true, loadingMore = false, results = emptyList(), animeResults = emptyList(),
-                people = emptyList(), error = null, searched = false, endReached = false)
+                people = emptyList(), focusPerson = null, error = null, searched = false, endReached = false)
         }
         page = 1
         totalPages = 1
@@ -404,6 +406,30 @@ class ExploreViewModel : ViewModel() {
             totalPages = res.totalPages ?: 1
             val all = res.results.orEmpty()
             if (first) people = all.mapNotNull { it.toPersonItem() }.take(12)
+
+            // The query is a person's name (TMDB ranks that person first): show only THEIR works,
+            // not unrelated titles that happen to contain the same words.
+            val top = all.firstOrNull()
+            if (first && top?.mediaType == "person") {
+                val focus = people.firstOrNull { it.id == top.id }
+                if (focus != null && namesMatch(focus.name, parsed.text)) {
+                    val credits = TmdbApi.service.personCredits(focus.id, lang)
+                    val titles = (credits.cast.orEmpty() + credits.crew.orEmpty())
+                        .filter { it.mediaType == "movie" || it.mediaType == "tv" }
+                        .distinctBy { "${it.mediaType}:${it.id}" }
+                        .filter { matches(it, f) }
+                        .sortedByDescending { it.popularity ?: 0.0 }
+                        .mapNotNull { it.toMediaItem() }
+                    _state.update {
+                        it.copy(
+                            results = titles, people = emptyList(), focusPerson = focus,
+                            searching = false, loadingMore = false, searched = true,
+                            endReached = true, error = null
+                        )
+                    }
+                    return
+                }
+            }
             hits = all.filter { it.mediaType == "movie" || it.mediaType == "tv" }.filter { matches(it, f) }
         }
 
@@ -455,6 +481,14 @@ class ExploreViewModel : ViewModel() {
         val max = lists.maxOfOrNull { it.size } ?: 0
         for (i in 0 until max) lists.forEach { l -> l.getOrNull(i)?.let { out += it } }
         return out
+    }
+
+    /** True when the typed text is (part of) the person's full name, in either direction. */
+    private fun namesMatch(personName: String, text: String): Boolean {
+        val a = normalize(personName).trim()
+        val b = normalize(text).trim()
+        if (a.isEmpty() || b.length < 3) return false
+        return a == b || a.contains(b) || b.contains(a)
     }
 
     private fun today(): String {
