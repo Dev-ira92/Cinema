@@ -14,6 +14,7 @@ import com.cinema.ui.screens.JsBridge
 import com.cinema.ui.screens.isStreamUrl
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -22,13 +23,19 @@ import kotlinx.coroutines.withTimeoutOrNull
  * loads the embed page in an invisible WebView and waits for the first stream URL
  * (same detection the player uses).
  */
+/** [subtitleUrls]: subtitle files (.vtt/.srt/.ass) the player requested while loading. */
+data class ExtractResult(val streamUrl: String, val subtitleUrls: List<String>)
+
+private val SUBTITLE_REGEX = Regex("\\.(vtt|srt|ass|ssa)(\\?|#|$)", RegexOption.IGNORE_CASE)
+
 object StreamExtractor {
 
     @SuppressLint("SetJavaScriptEnabled")
-    suspend fun extract(context: Context, pageUrl: String, timeoutMs: Long = 25_000): String? =
+    suspend fun extract(context: Context, pageUrl: String, timeoutMs: Long = 25_000): ExtractResult? =
         withContext(Dispatchers.Main) {
             if (!Server2.isAllowedUrl(pageUrl)) return@withContext null
             val found = CompletableDeferred<String>()
+            val subs = java.util.Collections.synchronizedList(mutableListOf<String>())
             val wv = WebView(context.applicationContext)
             try {
                 wv.visibility = View.GONE
@@ -41,7 +48,10 @@ object StreamExtractor {
                     userAgentString = WebSettings.getDefaultUserAgent(context)
                         .replace("; wv", "").replace(" Version/4.0", "")
                 }
-                wv.addJavascriptInterface(JsBridge { u -> if (isStreamUrl(u)) found.complete(u) }, "Cinema")
+                wv.addJavascriptInterface(JsBridge { u ->
+                    if (SUBTITLE_REGEX.containsMatchIn(u)) subs.add(u)
+                    if (isStreamUrl(u)) found.complete(u)
+                }, "Cinema")
                 wv.webChromeClient = object : WebChromeClient() {}
                 wv.webViewClient = object : WebViewClient() {
                     override fun onPageFinished(view: WebView?, u: String?) {
@@ -54,7 +64,12 @@ object StreamExtractor {
                     }
                 }
                 wv.loadUrl(pageUrl)
-                withTimeoutOrNull(timeoutMs) { found.await() }
+                val url = withTimeoutOrNull(timeoutMs) { found.await() }
+                if (url == null) null
+                else {
+                    delay(2500)   // subtitle files are usually requested a moment after the video starts
+                    ExtractResult(url, subs.toList().distinct())
+                }
             } finally {
                 wv.stopLoading()
                 wv.loadUrl("about:blank")
