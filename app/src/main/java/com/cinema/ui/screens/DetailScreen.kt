@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -73,6 +74,7 @@ import com.cinema.data.model.MediaItem
 import com.cinema.ui.components.CinemaBackdrop
 import com.cinema.ui.components.GlassButton
 import com.cinema.ui.components.GlassButtonStyle
+import com.cinema.ui.components.GlassChip
 import com.cinema.ui.components.GlassErrorPanel
 import com.cinema.ui.components.GlassIconButton
 import com.cinema.ui.components.GlassLevel
@@ -99,6 +101,7 @@ import com.cinema.ui.theme.CinemaRed
 import com.cinema.ui.theme.CinemaSecondary
 import com.cinema.ui.theme.CinemaShapes
 import com.cinema.ui.theme.CinemaText
+import com.cinema.ui.theme.CinemaWarning
 import com.cinema.viewmodel.DetailViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -198,10 +201,25 @@ fun DetailScreen(
         if (item.isTv && state.details != null) vm.loadSeason(selectedSeason)
     }
 
-    val maxSeasons = details?.numberOfSeasons?.takeIf { it > 0 } ?: 1
-    val maxEpisodes = state.episodes.size.takeIf { it > 0 }
-        ?: details?.episodeRunTime?.size?.takeIf { it > 0 }
-        ?: 24   // sensible fallback when season data not loaded yet
+    // Real season / episode counts from TMDB (specials = season 0 are skipped).
+    val seasonInfos = details?.seasons.orEmpty()
+        .filter { (it.seasonNumber ?: 0) > 0 && (it.episodeCount ?: 0) > 0 }
+        .sortedBy { it.seasonNumber }
+    val maxSeasons = seasonInfos.lastOrNull()?.seasonNumber
+        ?: details?.numberOfSeasons?.takeIf { it > 0 } ?: 1
+    val maxEpisodes = seasonInfos.firstOrNull { it.seasonNumber == selectedSeason }?.episodeCount
+        ?: state.episodes.size.takeIf { it > 0 }
+        ?: 24   // only when TMDB gave no counts at all
+    val currentEpisode = state.episodes.firstOrNull { it.episodeNumber == selectedEpisode }
+    val todayText = remember { java.text.SimpleDateFormat("yyyy-MM-dd", Locale.US).format(java.util.Date()) }
+    val notAired = item.isTv &&
+        currentEpisode?.airDate?.takeIf { it.isNotBlank() }?.let { it > todayText } == true
+
+    // Keep the selected episode visible in the quick-pick row.
+    val episodeChips = rememberLazyListState()
+    LaunchedEffect(selectedSeason, selectedEpisode) {
+        episodeChips.animateScrollToItem((selectedEpisode - 1).coerceAtLeast(0))
+    }
 
     // Build the player URL — TV needs season+episode in path
     val watchUrl = remember(item.tmdbId, item.isTv, selectedSeason, selectedEpisode) {
@@ -337,8 +355,8 @@ fun DetailScreen(
                     .navigationBarsPadding(),
                 verticalArrangement = Arrangement.spacedBy(20.dp)
             ) {
-                val ready     = watchUrl != null
-                val preparing = !ready && !lookupDone
+                val ready     = watchUrl != null && !notAired
+                val preparing = watchUrl == null && !lookupDone
 
                 // Season / episode selector (TV only)
                 if (item.isTv && details != null) {
@@ -364,8 +382,7 @@ fun DetailScreen(
                                 canIncrement = selectedEpisode < maxEpisodes
                             )
                         }
-                        val episodeName = state.episodes.getOrNull(selectedEpisode - 1)?.name
-                            ?.takeIf { it.isNotBlank() }
+                        val episodeName = currentEpisode?.name?.takeIf { it.isNotBlank() }
                         if (state.episodesLoading) {
                             Spacer(Modifier.height(10.dp))
                             Box(
@@ -387,6 +404,26 @@ fun DetailScreen(
                                 modifier = Modifier.fillMaxWidth()
                             )
                         }
+                        if (notAired) {
+                            Spacer(Modifier.height(6.dp))
+                            Text(
+                                "این قسمت هنوز پخش نشده است (${currentEpisode?.airDate}).",
+                                color = CinemaWarning,
+                                style = MaterialTheme.typography.bodySmall,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                        Spacer(Modifier.height(10.dp))
+                        LazyRow(
+                            state = episodeChips,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            items(maxEpisodes, key = { it }) { index ->
+                                val ep = index + 1
+                                GlassChip(label = "$ep", selected = ep == selectedEpisode, onClick = { selectedEpisode = ep })
+                            }
+                        }
                     }
                 }
 
@@ -395,6 +432,7 @@ fun DetailScreen(
                     GlassButton(
                         text = when {
                             preparing -> "در حال آماده‌سازی…"
+                            notAired  -> "هنوز پخش نشده"
                             !ready    -> "در دسترس نیست"
                             item.isTv -> "تماشا · فصل $selectedSeason قسمت $selectedEpisode"
                             else      -> "تماشای فیلم"
@@ -412,7 +450,7 @@ fun DetailScreen(
                         loading = preparing,
                         modifier = Modifier.fillMaxWidth()
                     )
-                    if (!ready && lookupDone) {
+                    if (watchUrl == null && lookupDone) {
                         Text(
                             "پلیر این عنوان پیدا نشد.",
                             color = CinemaHint,
@@ -556,7 +594,9 @@ fun DetailScreen(
     }
     if (showDownload) {
         DownloadSheet(
-            item = item,
+            title = item.title,
+            year = item.year,
+            isTv = item.isTv,
             imdbId = imdbId,
             lookupDone = lookupDone,
             watchUrl = watchUrl,

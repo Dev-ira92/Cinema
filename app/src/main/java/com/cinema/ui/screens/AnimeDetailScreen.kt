@@ -30,6 +30,22 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import com.cinema.ui.theme.CinemaPrimaryLight
+import com.cinema.ui.theme.CinemaWarning
+import com.cinema.ui.components.pressable
+import com.cinema.ui.components.GlassButtonStyle
+import com.cinema.ui.components.TextSkeleton
+import com.cinema.ui.components.GlassErrorPanel
+import com.cinema.ui.components.MediaRail
+import com.cinema.ui.components.AnimeCard
+import com.cinema.data.model.AnimeDetails
+import com.cinema.data.api.AniListApi
+import androidx.compose.ui.layout.layout
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -75,11 +91,29 @@ import com.cinema.ui.theme.CinemaText
 fun AnimeDetailScreen(
     anime : AnimeItem,
     onBack: () -> Unit,
-    onPlay: (url: String, title: String) -> Unit
+    onPlay: (url: String, title: String) -> Unit,
+    onAnimeClick: (AnimeItem) -> Unit = {}
 ) {
     var selectedEpisode by rememberSaveable { mutableStateOf(1) }
     var dubEnabled      by rememberSaveable { mutableStateOf(false) }
-    val maxEpisodes = anime.episodes.takeIf { it > 0 } ?: 24
+    var details by remember(anime.anilistId) { mutableStateOf<AnimeDetails?>(null) }
+    var detailsFailed by remember { mutableStateOf(false) }
+    var detailsTry by remember { mutableStateOf(0) }
+    var plotExpanded by rememberSaveable { mutableStateOf(false) }
+    var plotOverflow by remember { mutableStateOf(false) }
+    var showDownload by remember { mutableStateOf(false) }
+
+    LaunchedEffect(anime.anilistId, detailsTry) {
+        detailsFailed = false
+        val d = AniListApi.details(anime.anilistId)
+        details = d
+        detailsFailed = d == null
+    }
+
+    // Episodes that can really be watched now (airing shows: next episode - 1).
+    val maxEpisodes = details?.available?.takeIf { it > 0 }
+        ?: anime.episodes.takeIf { it > 0 }
+        ?: 12
 
     val heroHeight = (LocalConfiguration.current.screenHeightDp * 0.46f).coerceIn(300f, 420f).dp
     val posterShape = CinemaShapes.medium
@@ -208,6 +242,24 @@ fun AnimeDetailScreen(
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
 
+                // Info: status, studio, genres, synopsis
+                val d = details
+                when {
+                    d != null -> AnimeInfoPanel(
+                        d = d,
+                        expanded = plotExpanded,
+                        onToggle = { plotExpanded = !plotExpanded },
+                        overflow = plotOverflow,
+                        onOverflow = { plotOverflow = it }
+                    )
+                    detailsFailed -> GlassErrorPanel(
+                        message = "اطلاعات انیمه بارگذاری نشد.",
+                        title = "خطا در دریافت اطلاعات",
+                        onRetry = { detailsTry++ }
+                    )
+                    else -> GlassPanel { TextSkeleton(lines = 4) }
+                }
+
                 // Episode selection: stepper + quick-pick chips
                 GlassPanel(contentPadding = PaddingValues(top = 16.dp, bottom = 12.dp)) {
                     GlassSectionHeader("انتخاب قسمت", Modifier.padding(horizontal = 16.dp))
@@ -268,9 +320,47 @@ fun AnimeDetailScreen(
                     modifier = Modifier.fillMaxWidth()
                 )
 
+                GlassButton(
+                    text = "لینک دانلود",
+                    icon = Icons.Rounded.Download,
+                    style = GlassButtonStyle.Glass,
+                    height = 50.dp,
+                    onClick = { showDownload = true },
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                val recs = details?.recommendations.orEmpty()
+                if (recs.isNotEmpty()) {
+                    // Body column has 16dp side padding: pull the rail out to the screen edges.
+                    MediaRail(
+                        title = "انیمه‌های مشابه",
+                        items = recs, loading = false, failed = false, onRetry = {},
+                        modifier = Modifier.layout { measurable, constraints ->
+                            val extra = 16.dp.roundToPx() * 2
+                            val p = measurable.measure(constraints.copy(minWidth = constraints.maxWidth + extra, maxWidth = constraints.maxWidth + extra))
+                            layout(constraints.maxWidth, p.height) { p.place(-extra / 2, 0) }
+                        }
+                    ) { a -> AnimeCard(a, onAnimeClick) }
+                }
+
                 Spacer(Modifier.height(16.dp))
             }
         }
+    }
+    if (showDownload) {
+        val watchUrl = Server2.animeUrl(anilistId = anime.anilistId, episode = selectedEpisode, dub = dubEnabled)
+        DownloadSheet(
+            title = anime.title,
+            year = anime.year,
+            isTv = true,
+            imdbId = null,
+            lookupDone = true,
+            watchUrl = watchUrl,
+            playTitle = "${anime.title} قسمت $selectedEpisode" + if (dubEnabled) " (دوبله)" else "",
+            onPlay = onPlay,
+            onDismiss = { showDownload = false },
+            showTorrent = false
+        )
     }
 }
 
@@ -285,4 +375,95 @@ private fun AnimePill(text: String) {
             .glassSurface(CinemaShapes.pill, GlassLevel.OnImage)
             .padding(horizontal = 12.dp, vertical = 5.dp)
     )
+}
+
+private fun statusText(status: String) = when (status) {
+    "RELEASING"        -> "در حال پخش"
+    "FINISHED"         -> "پایان‌یافته"
+    "NOT_YET_RELEASED" -> "به‌زودی"
+    "CANCELLED"        -> "لغوشده"
+    "HIATUS"           -> "متوقف‌شده"
+    else               -> ""
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun AnimeInfoPanel(
+    d: AnimeDetails,
+    expanded: Boolean,
+    onToggle: () -> Unit,
+    overflow: Boolean,
+    onOverflow: (Boolean) -> Unit
+) {
+    GlassPanel {
+        val facts = listOf(
+            statusText(d.status),
+            d.format.replace("_", " "),
+            d.studio,
+            if (d.durationMin > 0) "${d.durationMin} دقیقه" else "",
+            d.season.lowercase().replaceFirstChar { it.uppercase() }
+        ).filter { it.isNotBlank() }
+
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            facts.forEach { AnimePill(it) }
+        }
+
+        if (d.status == "RELEASING") {
+            val next = buildString {
+                append("قسمت‌های موجود: ${d.available}")
+                if (d.nextEpisode > 0) {
+                    append("  ·  قسمت ${d.nextEpisode}")
+                    if (d.daysToNext >= 0) append(if (d.daysToNext == 0) " امروز" else " تا ${d.daysToNext} روز دیگر")
+                }
+            }
+            Text(next, color = CinemaSecondary, style = MaterialTheme.typography.labelLarge,
+                modifier = Modifier.padding(top = 10.dp))
+        } else if (d.status == "NOT_YET_RELEASED") {
+            Text("هنوز قسمتی منتشر نشده است.", color = CinemaWarning,
+                style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 10.dp))
+        }
+
+        if (d.genres.isNotEmpty()) {
+            FlowRow(
+                modifier = Modifier.padding(top = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                d.genres.forEach { g ->
+                    Text(
+                        g, color = CinemaMuted, style = MaterialTheme.typography.labelMedium,
+                        modifier = Modifier
+                            .glassSurface(CinemaShapes.pill, GlassLevel.Subtle)
+                            .padding(horizontal = 12.dp, vertical = 5.dp)
+                    )
+                }
+            }
+        }
+
+        if (d.description.isNotBlank()) {
+            GlassSectionHeader("خلاصه داستان", Modifier.padding(top = 14.dp))
+            Text(
+                text = d.description,
+                color = CinemaMuted,
+                style = MaterialTheme.typography.bodyMedium.copy(textDirection = TextDirection.Ltr),
+                maxLines = if (expanded) Int.MAX_VALUE else 5,
+                overflow = TextOverflow.Ellipsis,
+                onTextLayout = { if (!expanded) onOverflow(it.hasVisualOverflow) },
+                modifier = Modifier.fillMaxWidth().padding(top = 8.dp)
+            )
+            if (overflow || expanded) {
+                Text(
+                    if (expanded) "نمایش کمتر" else "ادامه مطلب",
+                    color = CinemaPrimaryLight,
+                    style = MaterialTheme.typography.labelLarge,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .pressable(pressedScale = 0.96f, onClick = onToggle)
+                )
+            }
+        }
+    }
 }

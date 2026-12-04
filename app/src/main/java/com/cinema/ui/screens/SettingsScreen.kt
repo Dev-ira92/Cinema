@@ -28,6 +28,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Vibration
+import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.Movie
@@ -267,6 +268,7 @@ private fun PlaybackPage() {
     var gesture by remember { mutableStateOf(AppPrefs.gestureSeek(context)) }
     var seekSec by remember { mutableStateOf(AppPrefs.seekSeconds(context)) }
     var remaining by remember { mutableStateOf(AppPrefs.showRemaining(context)) }
+    var autoFull by remember { mutableStateOf(AppPrefs.autoFullscreen(context)) }
     var showSpeed by remember { mutableStateOf(false) }
 
     GlassSettingsGroup("پخش‌کننده") {
@@ -280,6 +282,12 @@ private fun PlaybackPage() {
             icon = Icons.Rounded.PlayArrow, title = "پخش خودکار", subtitle = "بعد از بارگذاری، ویدیو شروع شود",
             trailing = { GlassSwitch(autoPlay, { autoPlay = it; AppPrefs.setAutoPlay(context, it) }) },
             onClick = { autoPlay = !autoPlay; AppPrefs.setAutoPlay(context, autoPlay) }
+        )
+        GlassSettingsDivider()
+        GlassSettingsRow(
+            icon = Icons.Rounded.Fullscreen, title = "شروع تمام‌صفحه", subtitle = "پخش‌کننده به‌صورت افقی باز شود",
+            trailing = { GlassSwitch(autoFull, { autoFull = it; AppPrefs.setAutoFullscreen(context, it) }) },
+            onClick = { autoFull = !autoFull; AppPrefs.setAutoFullscreen(context, autoFull) }
         )
         GlassSettingsDivider()
         GlassSettingsRow(

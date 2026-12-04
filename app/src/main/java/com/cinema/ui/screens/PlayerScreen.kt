@@ -31,6 +31,19 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import java.util.Locale
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.VolumeOff
+import androidx.compose.material.icons.rounded.VolumeUp
+import androidx.compose.material.icons.rounded.BrightnessMedium
+import androidx.compose.material.icons.rounded.Subtitles
+import androidx.compose.material.icons.rounded.AspectRatio
+import androidx.media3.common.Tracks
+import androidx.media3.common.TrackSelectionOverride
+import androidx.media3.common.Format
+import androidx.media3.common.C
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -46,6 +59,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.minimumInteractiveComponentSize
@@ -162,7 +177,9 @@ private enum class HintSide { Left, Center, Right }
 private data class GestureHint(
     val text: String,
     val icon: ImageVector? = null,
-    val side: HintSide = HintSide.Center
+    val side: HintSide = HintSide.Center,
+    /** 0..1: shows a small bar (brightness / volume). */
+    val progress: Float? = null
 )
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
@@ -284,9 +301,12 @@ private fun PlayerContent(
 
     // Controls visibility
     var controlsVisible by remember { mutableStateOf(true) }
-    var isFullscreen    by remember { mutableStateOf(false) }
+    var isFullscreen    by remember { mutableStateOf(AppPrefs.autoFullscreen(context)) }
     var isLocked        by remember { mutableStateOf(false) }
     var showSpeedMenu   by remember { mutableStateOf(false) }
+    var showTracksMenu  by remember { mutableStateOf(false) }
+    var resizeIdx       by remember { mutableIntStateOf(0) }   // 0 fit, 1 fill, 2 zoom
+    var tracksTick      by remember { mutableIntStateOf(0) }
     var currentSpeed    by remember { mutableFloatStateOf(defaultSpeed) }
 
     // Gesture feedback
@@ -294,8 +314,13 @@ private fun PlayerContent(
 
     val exoPlayer = remember {
         ExoPlayer.Builder(context).build().apply {
-            playWhenReady = true
+            playWhenReady = AppPrefs.autoPlay(context)
             setPlaybackParameters(PlaybackParameters(defaultSpeed))
+            AppPrefs.subtitleLang(context).takeIf { it.isNotBlank() }?.let { lang ->
+                trackSelectionParameters = trackSelectionParameters.buildUpon()
+                    .setPreferredTextLanguage(lang)
+                    .build()
+            }
         }
     }
 
@@ -308,7 +333,7 @@ private fun PlayerContent(
         hideJob[0]?.cancel()
         hideJob[0] = scope.launch {
             delay(5000)
-            while (isSeeking || showSpeedMenu) delay(500)
+            while (isSeeking || showSpeedMenu || showTracksMenu) delay(500)
             controlsVisible = false
         }
     }
@@ -434,6 +459,47 @@ private fun PlayerContent(
         }
     }
 
+    // ── Brightness / volume (left / right vertical swipe, like MX Player) ──
+    val audioManager = remember { context.getSystemService(Context.AUDIO_SERVICE) as AudioManager }
+    fun currentBrightness(): Float {
+        val v = activity?.window?.attributes?.screenBrightness ?: -1f
+        return if (v >= 0f) v else runCatching {
+            Settings.System.getInt(context.contentResolver, Settings.System.SCREEN_BRIGHTNESS) / 255f
+        }.getOrDefault(0.5f)
+    }
+    fun applyBrightness(v: Float) {
+        activity?.let { a ->
+            val lp = a.window.attributes
+            lp.screenBrightness = v.coerceIn(0.02f, 1f)
+            a.window.attributes = lp
+        }
+    }
+    fun currentVolume(): Float {
+        val max = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+        return audioManager.getStreamVolume(AudioManager.STREAM_MUSIC) / max.toFloat()
+    }
+    fun applyVolume(f: Float) {
+        val max = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+        audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, (f * max).roundToInt().coerceIn(0, max), 0)
+    }
+    DisposableEffect(Unit) {
+        onDispose {
+            activity?.let { a ->
+                val lp = a.window.attributes
+                lp.screenBrightness = android.view.WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+                a.window.attributes = lp
+            }
+        }
+    }
+    // Audio / subtitle track changes
+    DisposableEffect(exoPlayer) {
+        val l = object : Player.Listener {
+            override fun onTracksChanged(tracks: Tracks) { tracksTick++ }
+        }
+        exoPlayer.addListener(l)
+        onDispose { exoPlayer.removeListener(l) }
+    }
+
     // ── Fullscreen ────────────────────────────────────────────────────────
     DisposableEffect(isFullscreen) {
         val act = activity ?: return@DisposableEffect onDispose {}
@@ -549,6 +615,66 @@ private fun PlayerContent(
                             onTap = { showControls() }
                         )
                     }
+                    // Swipe: horizontal = seek, vertical left = brightness, vertical right = volume.
+                    .pointerInput(isLocked) {
+                        if (isLocked) return@pointerInput
+                        var axis = 0            // 0 undecided, 1 horizontal, 2 vertical
+                        var total = Offset.Zero
+                        var onLeft = true
+                        var startPos = 0L
+                        var target = 0L
+                        var level = 0f
+                        detectDragGestures(
+                            onDragStart = { o ->
+                                axis = 0
+                                total = Offset.Zero
+                                onLeft = o.x < size.width / 2f
+                                startPos = exoPlayer.currentPosition
+                                target = startPos
+                            },
+                            onDragEnd = {
+                                if (axis == 1) exoPlayer.seekTo(target)
+                                axis = 0
+                            },
+                            onDragCancel = { axis = 0 },
+                            onDrag = { _, amount ->
+                                total += amount
+                                if (axis == 0 && (abs(total.x) > 28f || abs(total.y) > 28f)) {
+                                    axis = if (abs(total.x) > abs(total.y)) 1 else 2
+                                    if (axis == 2) level = if (onLeft) currentBrightness() else currentVolume()
+                                }
+                                when (axis) {
+                                    1 -> {
+                                        val dur = exoPlayer.duration.coerceAtLeast(0L)
+                                        val deltaMs = (total.x / size.width * 90_000f).toLong()
+                                        target = (startPos + deltaMs).coerceIn(0L, dur)
+                                        val sec = deltaMs / 1000
+                                        gestureHint = GestureHint(
+                                            text = formatTime(target) + "   (" + (if (sec >= 0) "+" else "−") + abs(sec) + "s)",
+                                            icon = if (sec >= 0) Icons.Rounded.FastForward else Icons.Rounded.FastRewind
+                                        )
+                                    }
+                                    2 -> {
+                                        level = (level - amount.y / size.height * 1.3f).coerceIn(0f, 1f)
+                                        if (onLeft) {
+                                            applyBrightness(level)
+                                            gestureHint = GestureHint(
+                                                "${(level * 100).roundToInt()}٪", Icons.Rounded.BrightnessMedium,
+                                                HintSide.Left, level
+                                            )
+                                        } else {
+                                            applyVolume(level)
+                                            gestureHint = GestureHint(
+                                                "${(level * 100).roundToInt()}٪",
+                                                if (level <= 0.001f) Icons.Rounded.VolumeOff else Icons.Rounded.VolumeUp,
+                                                HintSide.Right, level
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        )
+                    }
             ) {
                 AndroidView(
                     factory = { ctx ->
@@ -556,6 +682,13 @@ private fun PlayerContent(
                             player        = exoPlayer
                             useController = false   // ما کنترل سفارشی داریم
                             resizeMode    = AspectRatioFrameLayout.RESIZE_MODE_FIT
+                        }
+                    },
+                    update = { pv ->
+                        pv.resizeMode = when (resizeIdx) {
+                            1    -> AspectRatioFrameLayout.RESIZE_MODE_FILL
+                            2    -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+                            else -> AspectRatioFrameLayout.RESIZE_MODE_FIT
                         }
                     },
                     modifier = Modifier.fillMaxSize()
@@ -651,6 +784,13 @@ private fun PlayerContent(
                         Icon(hint.icon, null, tint = CinemaText, modifier = Modifier.size(28.dp))
                     }
                     Text(hint.text, color = CinemaText, style = MaterialTheme.typography.titleMedium)
+                    hint.progress?.let { pr ->
+                        LinearProgressIndicator(
+                            progress = { pr },
+                            modifier = Modifier.width(96.dp).padding(top = 4.dp),
+                            color = CinemaPrimaryLight, trackColor = Color(0x44FFFFFF)
+                        )
+                    }
                 }
             }
         }
@@ -688,6 +828,90 @@ private fun PlayerContent(
                                 )
                             }
                         }
+                    }
+                }
+            }
+        }
+
+        // ── Audio / subtitle menu ─────────────────────────────────────────
+        if (showTracksMenu) {
+            val groups = remember(tracksTick) { exoPlayer.currentTracks.groups }
+            fun label(f: Format, i: Int, prefix: String): String =
+                f.label ?: f.language?.let { code ->
+                    Locale(code).displayLanguage.ifBlank { code }
+                } ?: "$prefix ${i + 1}"
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color(0x99000000))
+                    .pressable(role = null, pressedScale = 1f) { showTracksMenu = false },
+                contentAlignment = Alignment.Center
+            ) {
+                GlassPanel(
+                    modifier = Modifier.padding(24.dp).widthIn(max = 380.dp),
+                    level = GlassLevel.Overlay,
+                    shape = CinemaShapes.xlarge
+                ) {
+                    Column(Modifier.heightIn(max = 300.dp).verticalScroll(rememberScrollState())) {
+                        Text("صدا", color = CinemaText, style = MaterialTheme.typography.titleMedium,
+                            modifier = Modifier.padding(bottom = 6.dp))
+                        var audioCount = 0
+                        groups.forEach { g ->
+                            if (g.type == C.TRACK_TYPE_AUDIO) {
+                                for (i in 0 until g.length) {
+                                    val f = g.getTrackFormat(i)
+                                    audioCount++
+                                    GlassChip(
+                                        label = label(f, audioCount - 1, "Audio"),
+                                        selected = g.isTrackSelected(i),
+                                        onClick = {
+                                            exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
+                                                .buildUpon()
+                                                .setOverrideForType(TrackSelectionOverride(g.mediaTrackGroup, i))
+                                                .build()
+                                            showTracksMenu = false
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                        if (audioCount == 0) Text("—", color = CinemaMuted)
+
+                        Text("زیرنویس", color = CinemaText, style = MaterialTheme.typography.titleMedium,
+                            modifier = Modifier.padding(top = 12.dp, bottom = 6.dp))
+                        val textOff = exoPlayer.trackSelectionParameters.disabledTrackTypes.contains(C.TRACK_TYPE_TEXT) ||
+                            groups.none { it.type == C.TRACK_TYPE_TEXT && it.isSelected }
+                        GlassChip(
+                            label = "خاموش",
+                            selected = textOff,
+                            onClick = {
+                                exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters.buildUpon()
+                                    .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).build()
+                                showTracksMenu = false
+                            }
+                        )
+                        var textCount = 0
+                        groups.forEach { g ->
+                            if (g.type == C.TRACK_TYPE_TEXT) {
+                                for (i in 0 until g.length) {
+                                    val f = g.getTrackFormat(i)
+                                    textCount++
+                                    GlassChip(
+                                        label = label(f, textCount - 1, "Subtitle"),
+                                        selected = !textOff && g.isTrackSelected(i),
+                                        onClick = {
+                                            exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters.buildUpon()
+                                                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+                                                .setOverrideForType(TrackSelectionOverride(g.mediaTrackGroup, i))
+                                                .build()
+                                            showTracksMenu = false
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                        if (textCount == 0) Text("زیرنویسی در این ویدیو نیست", color = CinemaMuted,
+                            style = MaterialTheme.typography.bodySmall)
                     }
                 }
             }
@@ -752,8 +976,13 @@ private fun PlayerContent(
             CompatWebPlayer(url = safeUrl, onBack = { webMode = false })
         }
 
-        // ── Controls overlay ──────────────────────────────────────────────
+        // ── Controls overlay (modern, MX-style layout) ────────────────────
         if (streamUrl != null && state !is PlayerState.Error) {
+            val hasTracks = remember(tracksTick) {
+                val g = exoPlayer.currentTracks.groups
+                g.count { it.type == C.TRACK_TYPE_AUDIO } > 1 || g.any { it.type == C.TRACK_TYPE_TEXT }
+            }
+            val playing = state is PlayerState.Playing || state is PlayerState.Buffering
             AnimatedVisibility(
                 visible  = controlsVisible,
                 enter    = fadeIn(),
@@ -766,13 +995,13 @@ private fun PlayerContent(
                         .background(
                             Brush.verticalGradient(
                                 0.0f to Color(0xCC000000),
-                                0.3f to Color.Transparent,
-                                0.6f to Color.Transparent,
-                                1.0f to Color(0xDD000000)
+                                0.28f to Color.Transparent,
+                                0.62f to Color.Transparent,
+                                1.0f to Color(0xE6000000)
                             )
                         )
                 ) {
-                    // Top bar
+                    // Top bar: back, title, tracks, lock
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -781,7 +1010,7 @@ private fun PlayerContent(
                             .displayCutoutPadding()
                             .padding(horizontal = 8.dp, vertical = 4.dp),
                         verticalAlignment     = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        horizontalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
                         GlassIconButton(
                             icon = Icons.AutoMirrored.Rounded.ArrowBack,
@@ -795,6 +1024,14 @@ private fun PlayerContent(
                             maxLines = 1, overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f).padding(horizontal = 8.dp)
                         )
+                        if (hasTracks) {
+                            GlassIconButton(
+                                icon = Icons.Rounded.Subtitles,
+                                contentDescription = "صدا و زیرنویس",
+                                level = GlassLevel.OnImage,
+                                onClick = { showTracksMenu = true }
+                            )
+                        }
                         GlassIconButton(
                             icon = if (isLocked) Icons.Rounded.Lock else Icons.Rounded.LockOpen,
                             contentDescription = if (isLocked) "باز کردن قفل" else "قفل کنترل‌ها",
@@ -808,25 +1045,13 @@ private fun PlayerContent(
                                 )
                             }
                         )
-                        GlassIconButton(
-                            icon = Icons.Rounded.Speed,
-                            contentDescription = "سرعت پخش",
-                            level = GlassLevel.OnImage,
-                            onClick = { showSpeedMenu = true }
-                        )
-                        GlassIconButton(
-                            icon = if (isFullscreen) Icons.Rounded.FullscreenExit else Icons.Rounded.Fullscreen,
-                            contentDescription = "تمام صفحه",
-                            level = GlassLevel.OnImage,
-                            onClick = { isFullscreen = !isFullscreen }
-                        )
                     }
 
                     // Center: rewind / play-pause / forward
                     if (!isLocked) {
                         Row(
                             modifier = Modifier.align(Alignment.Center),
-                            horizontalArrangement = Arrangement.spacedBy(28.dp),
+                            horizontalArrangement = Arrangement.spacedBy(32.dp),
                             verticalAlignment     = Alignment.CenterVertically
                         ) {
                             GlassIconButton(
@@ -835,18 +1060,15 @@ private fun PlayerContent(
                                 visualSize = 52.dp, iconSize = 28.dp,
                                 level = GlassLevel.OnImage,
                                 onClick = {
-                                    exoPlayer.seekTo(
-                                        (exoPlayer.currentPosition - seekSec * 1000L).coerceAtLeast(0)
-                                    )
+                                    exoPlayer.seekTo((exoPlayer.currentPosition - seekSec * 1000L).coerceAtLeast(0))
                                     gestureHint = GestureHint("−${seekSec}s", Icons.Rounded.FastRewind, HintSide.Left)
                                     showControls()
                                 }
                             )
                             GlassIconButton(
-                                icon = if (state is PlayerState.Playing || state is PlayerState.Buffering)
-                                    Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                icon = if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                                 contentDescription = "پخش یا توقف",
-                                visualSize = 72.dp, iconSize = 40.dp,
+                                visualSize = 76.dp, iconSize = 44.dp,
                                 level = GlassLevel.Elevated,
                                 onClick = {
                                     if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
@@ -859,9 +1081,7 @@ private fun PlayerContent(
                                 visualSize = 52.dp, iconSize = 28.dp,
                                 level = GlassLevel.OnImage,
                                 onClick = {
-                                    exoPlayer.seekTo(
-                                        (exoPlayer.currentPosition + seekSec * 1000L).coerceAtMost(duration)
-                                    )
+                                    exoPlayer.seekTo((exoPlayer.currentPosition + seekSec * 1000L).coerceAtMost(duration))
                                     gestureHint = GestureHint("+${seekSec}s", Icons.Rounded.FastForward, HintSide.Right)
                                     showControls()
                                 }
@@ -869,77 +1089,111 @@ private fun PlayerContent(
                         }
                     }
 
-                    // Bottom glass bar: time, seek bar, actions
+                    // Bottom: time + seek bar, then quick actions
                     Column(
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
-                            .widthIn(max = 900.dp)
                             .fillMaxWidth()
                             .let { if (!isFullscreen) it.systemBarsPadding() else it }
                             .displayCutoutPadding()
-                            .padding(horizontal = 12.dp, vertical = 8.dp)
-                            .glassSurface(CinemaShapes.xlarge, GlassLevel.OnImage)
-                            .padding(horizontal = 14.dp, vertical = 8.dp),
-                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                            .padding(horizontal = 16.dp, vertical = 6.dp)
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Text(formatTime(position), color = CinemaText, style = MaterialTheme.typography.labelMedium)
-                            if (currentSpeed != 1.0f) {
-                                Text(
-                                    "${currentSpeed}×",
-                                    color = CinemaPrimaryLight,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.Bold
+                            Text(
+                                formatTime(if (isSeeking) (seekPosition * duration).toLong() else position),
+                                color = CinemaText, style = MaterialTheme.typography.labelMedium
+                            )
+                            if (duration > 0) {
+                                Slider(
+                                    value = if (isSeeking) seekPosition
+                                            else (position.toFloat() / duration).coerceIn(0f, 1f),
+                                    onValueChange = { v ->
+                                        isSeeking    = true
+                                        seekPosition = v
+                                        controlsVisible = true
+                                    },
+                                    onValueChangeFinished = {
+                                        exoPlayer.seekTo((seekPosition * duration).toLong())
+                                        isSeeking = false
+                                        showControls()
+                                    },
+                                    colors = SliderDefaults.colors(
+                                        thumbColor         = Color.White,
+                                        activeTrackColor   = CinemaPrimaryLight,
+                                        inactiveTrackColor = Color(0x44FFFFFF),
+                                        activeTickColor    = Color.Transparent,
+                                        inactiveTickColor  = Color.Transparent
+                                    ),
+                                    modifier = Modifier.weight(1f)
+                                )
+                            } else {
+                                LinearProgressIndicator(
+                                    progress   = { bufferPct },
+                                    modifier   = Modifier.weight(1f).height(4.dp),
+                                    color      = CinemaPrimary,
+                                    trackColor = Color(0x44FFFFFF)
                                 )
                             }
                             Text(
-                                text = if (showRemaining) "-" + formatTime((duration - position).coerceAtLeast(0L)) else formatTime(duration),
+                                if (showRemaining) "-" + formatTime((duration - position).coerceAtLeast(0L))
+                                else formatTime(duration),
                                 color = CinemaMuted, style = MaterialTheme.typography.labelMedium
                             )
                         }
 
-                        if (duration > 0) {
-                            Slider(
-                                value = if (isSeeking) seekPosition
-                                        else (position.toFloat() / duration).coerceIn(0f, 1f),
-                                onValueChange = { v ->
-                                    isSeeking    = true
-                                    seekPosition = v
-                                    controlsVisible = true
-                                },
-                                onValueChangeFinished = {
-                                    exoPlayer.seekTo((seekPosition * duration).toLong())
-                                    isSeeking = false
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            PlayerPill(
+                                icon = Icons.Rounded.AspectRatio,
+                                label = listOf("متناسب", "پر کردن", "بزرگنمایی")[resizeIdx],
+                                onClick = {
+                                    resizeIdx = (resizeIdx + 1) % 3
+                                    gestureHint = GestureHint(
+                                        listOf("متناسب", "پر کردن", "بزرگنمایی")[resizeIdx], Icons.Rounded.AspectRatio
+                                    )
                                     showControls()
-                                },
-                                colors = SliderDefaults.colors(
-                                    thumbColor         = CinemaPrimaryLight,
-                                    activeTrackColor   = CinemaPrimary,
-                                    inactiveTrackColor = Color(0x44FFFFFF),
-                                    activeTickColor    = Color.Transparent,
-                                    inactiveTickColor  = Color.Transparent
-                                ),
-                                modifier = Modifier.fillMaxWidth()
+                                }
                             )
-                        } else {
-                            LinearProgressIndicator(
-                                progress   = { bufferPct },
-                                modifier   = Modifier
-                                    .fillMaxWidth()
-                                    .padding(vertical = 22.dp)
-                                    .height(4.dp),
-                                color      = CinemaPrimary,
-                                trackColor = Color(0x44FFFFFF)
+                            Spacer(Modifier.weight(1f))
+                            PlayerPill(
+                                icon = Icons.Rounded.Speed,
+                                label = "${currentSpeed}×",
+                                highlighted = currentSpeed != 1.0f,
+                                onClick = { showSpeedMenu = true }
+                            )
+                            PlayerPill(
+                                icon = if (isFullscreen) Icons.Rounded.FullscreenExit else Icons.Rounded.Fullscreen,
+                                label = if (isFullscreen) "عمودی" else "افقی",
+                                onClick = { isFullscreen = !isFullscreen }
                             )
                         }
                     }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun PlayerPill(icon: ImageVector, label: String, onClick: () -> Unit, highlighted: Boolean = false) {
+    Row(
+        modifier = Modifier
+            .minimumInteractiveComponentSize()
+            .pressable(pressedScale = 0.95f, haptic = true, onClick = onClick)
+            .glassSurface(CinemaShapes.pill, GlassLevel.OnImage, selected = highlighted)
+            .padding(horizontal = 14.dp, vertical = 8.dp),
+        verticalAlignment     = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Icon(icon, null, tint = CinemaText, modifier = Modifier.size(18.dp))
+        Text(label, color = CinemaText, style = MaterialTheme.typography.labelMedium, maxLines = 1)
     }
 }
 

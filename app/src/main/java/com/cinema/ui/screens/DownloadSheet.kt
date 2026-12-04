@@ -53,7 +53,6 @@ import com.cinema.data.api.Server2
 import com.cinema.data.api.TorrentApi
 import com.cinema.data.api.TorrentOption
 import com.cinema.data.enqueueFileDownload
-import com.cinema.data.model.MediaItem
 import com.cinema.ui.components.GlassBottomSheet
 import com.cinema.ui.components.GlassButton
 import com.cinema.ui.components.GlassButtonStyle
@@ -81,28 +80,31 @@ import kotlinx.coroutines.launch
  */
 @Composable
 fun DownloadSheet(
-    item: MediaItem,
+    title: String,
+    year: String,
+    isTv: Boolean,
     imdbId: String?,
     lookupDone: Boolean,
     watchUrl: String?,
     playTitle: String,
     onPlay: (url: String, title: String) -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    showTorrent: Boolean = true
 ) {
     val ctx = LocalContext.current
     var tab by remember { mutableStateOf(0) }
 
     GlassBottomSheet(onDismiss = onDismiss, title = "لینک دانلود") {
         GlassSegmentedControl(
-            options = listOf("سرور اصلی", "آرشیو", "تورنت"),
+            options = if (showTorrent) listOf("سرور اصلی", "آرشیو", "تورنت") else listOf("سرور اصلی", "آرشیو"),
             selectedIndex = tab,
             onSelect = { tab = it },
             modifier = Modifier.padding(bottom = 8.dp)
         )
         when (tab) {
             0 -> MainServerTab(ctx, watchUrl, playTitle, onPlay = { u, t -> onDismiss(); onPlay(u, t) })
-            1 -> ArchiveTab(ctx, item, onPlay = { u, t -> onDismiss(); onPlay(u, t) })
-            else -> TorrentTab(ctx, item, imdbId, lookupDone)
+            1 -> ArchiveTab(ctx, title, year, onPlay = { u, t -> onDismiss(); onPlay(u, t) })
+            else -> TorrentTab(ctx, title, isTv, imdbId, lookupDone)
         }
     }
 }
@@ -316,8 +318,8 @@ private fun DownloadStatus(p: DownloadProgress, onPlay: (String, String) -> Unit
 // ── Tab 1: Internet Archive ───────────────────────────────────────────────────
 
 @Composable
-private fun ArchiveTab(ctx: Context, item: MediaItem, onPlay: (String, String) -> Unit) {
-    var query by remember { mutableStateOf(item.title) }
+private fun ArchiveTab(ctx: Context, title: String, year: String, onPlay: (String, String) -> Unit) {
+    var query by remember { mutableStateOf(title) }
     var results by remember { mutableStateOf<List<ArchiveResult>?>(null) }
     var busy by remember { mutableStateOf(false) }
     var failed by remember { mutableStateOf(false) }
@@ -331,7 +333,7 @@ private fun ArchiveTab(ctx: Context, item: MediaItem, onPlay: (String, String) -
         delay(500)
         busy = true
         try {
-            val r = ArchiveApi.search(query, item.year)
+            val r = ArchiveApi.search(query, year)
             results = r
             failed = r == null
         } finally {
@@ -421,20 +423,20 @@ private fun FileRow(ctx: Context, v: ArchiveVideo, play: (() -> Unit)?) {
 // ── Tab 2: torrent (magnet) ───────────────────────────────────────────────────
 
 @Composable
-private fun TorrentTab(ctx: Context, item: MediaItem, imdbId: String?, lookupDone: Boolean) {
+private fun TorrentTab(ctx: Context, title: String, isTv: Boolean, imdbId: String?, lookupDone: Boolean) {
     var list by remember { mutableStateOf<List<TorrentOption>?>(null) }
     var busy by remember { mutableStateOf(false) }
     var attempt by remember { mutableStateOf(0) }
 
     LaunchedEffect(imdbId, attempt) {
         val id = imdbId ?: return@LaunchedEffect
-        if (item.isTv) return@LaunchedEffect
+        if (isTv) return@LaunchedEffect
         busy = true
-        try { list = TorrentApi.forMovie(id, item.title) } finally { busy = false }
+        try { list = TorrentApi.forMovie(id, title) } finally { busy = false }
     }
 
     when {
-        item.isTv -> Note("لینک تورنت فعلاً فقط برای فیلم‌ها در دسترس است.")
+        isTv -> Note("لینک تورنت فعلاً فقط برای فیلم‌ها در دسترس است.")
         imdbId == null && !lookupDone -> Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) { GlassLoading() }
         imdbId == null -> Note("شناسه IMDb این فیلم پیدا نشد.")
         busy -> Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) { GlassLoading(label = "در حال جستجو…") }
