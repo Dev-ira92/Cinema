@@ -52,6 +52,7 @@ object AppPrefs {
     private const val KEY_SHOW_RATINGS     = "show_ratings"
     private const val KEY_HAPTICS          = "haptics"
     private const val KEY_SHOW_REMAINING   = "show_remaining"
+    private const val KEY_AUTO_FULLSCREEN  = "auto_fullscreen"
 
     private fun prefs(context: Context) =
         context.applicationContext.getSharedPreferences(FILE, Context.MODE_PRIVATE)
@@ -159,6 +160,13 @@ object AppPrefs {
         prefs(context).edit().putBoolean(KEY_SHOW_REMAINING, v).apply()
     }
 
+    /** Open the player in landscape fullscreen right away (like MX Player). */
+    fun autoFullscreen(context: Context): Boolean = prefs(context).getBoolean(KEY_AUTO_FULLSCREEN, true)
+
+    fun setAutoFullscreen(context: Context, v: Boolean) {
+        prefs(context).edit().putBoolean(KEY_AUTO_FULLSCREEN, v).apply()
+    }
+
     // ── Reset ─────────────────────────────────────────────────────────────
     /** Resets every user setting to its default. The fixed TMDB key is not a setting and is unaffected. */
     fun resetAll(context: Context) {
@@ -166,4 +174,3 @@ object AppPrefs {
         UiPrefs.load(context)
     }
 }
-
