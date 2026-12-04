@@ -197,7 +197,8 @@ fun CinemaNavigation() {
                     navController.navigate(
                         "player?url=${Uri.encode(url)}&title=${Uri.encode(title)}"
                     )
-                }
+                },
+                onAnimeClick = { other -> navController.navigate(animeRoute(other)) }
             )
         }
 
