@@ -110,7 +110,7 @@ class DetailViewModel : ViewModel() {
 
         seasonJob = viewModelScope.launch {
             try {
-                val eps = TmdbApi.service.season(id, season, "en-US").episodes.orEmpty()
+                val eps = TmdbApi.service.season(id, season, language).episodes.orEmpty()
                 seasonCache[season] = eps
                 _state.update { it.copy(episodes = eps, episodesLoading = false) }
             } catch (e: CancellationException) {

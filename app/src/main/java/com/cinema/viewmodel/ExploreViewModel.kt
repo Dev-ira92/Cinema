@@ -196,6 +196,7 @@ class ExploreViewModel : ViewModel() {
             _state.update { ExploreUiState(query = it.query, filters = it.filters) }
         }
         ensureTab(tab)
+        if (changed && isActive()) scheduleSearch(delayMs = 0)
     }
 
     fun setTab(newTab: HomeTab) {
