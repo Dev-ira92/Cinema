@@ -95,6 +95,72 @@ object AniListApi {
                 } ?: emptyList()
         }
 
+    /** Full info for the anime page. Null on network error. */
+    suspend fun details(id: Int): com.cinema.data.model.AnimeDetails? = withContext(Dispatchers.IO) {
+        runCatching {
+            val query = """
+                query (${'$'}id: Int) {
+                  Media(id: ${'$'}id, type: ANIME) {
+                    description(asHtml: false) genres status format duration episodes season seasonYear
+                    studios(isMain: true) { nodes { name } }
+                    nextAiringEpisode { episode timeUntilAiring }
+                    recommendations(perPage: 12, sort: RATING_DESC) {
+                      nodes { mediaRecommendation {
+                        id title { romaji english } coverImage { large }
+                        averageScore episodes startDate { year }
+                      } }
+                    }
+                  }
+                }
+            """.trimIndent()
+            val media = graphql(query, """{"id":$id}""").optJSONObject("data")?.optJSONObject("Media")
+                ?: return@runCatching null
+
+            val total = media.optInt("episodes", 0)
+            val status = media.optString("status")
+            val next = media.optJSONObject("nextAiringEpisode")
+            val nextEp = next?.optInt("episode", 0) ?: 0
+            val days = next?.optInt("timeUntilAiring", -1)?.let { if (it >= 0) it / 86400 else -1 } ?: -1
+            val available = when {
+                status == "NOT_YET_RELEASED" -> 0
+                status == "RELEASING" && nextEp > 1 -> nextEp - 1
+                else -> total
+            }
+            val genres = media.optJSONArray("genres")?.let { a -> (0 until a.length()).map { a.optString(it) } }.orEmpty()
+            val studio = media.optJSONObject("studios")?.optJSONArray("nodes")?.optJSONObject(0)?.optString("name").orEmpty()
+            val season = listOf(media.optString("season"), media.optInt("seasonYear", 0).takeIf { it > 0 }?.toString().orEmpty())
+                .filter { it.isNotBlank() && it != "null" }.joinToString(" ")
+            val recs = media.optJSONObject("recommendations")?.optJSONArray("nodes")?.let { arr ->
+                (0 until arr.length()).mapNotNull { i ->
+                    arr.optJSONObject(i)?.optJSONObject("mediaRecommendation")?.toAnimeItem()
+                }
+            }.orEmpty()
+
+            com.cinema.data.model.AnimeDetails(
+                description = cleanHtml(media.optString("description")),
+                genres = genres,
+                status = status,
+                format = media.optString("format"),
+                studio = studio,
+                durationMin = media.optInt("duration", 0),
+                totalEpisodes = total,
+                available = available,
+                nextEpisode = nextEp,
+                daysToNext = days,
+                season = season,
+                recommendations = recs
+            )
+        }.getOrNull()
+    }
+
+    private fun cleanHtml(raw: String): String =
+        raw.replace(Regex("(?i)<br\\s*/?>"), "\n")
+            .replace(Regex("<[^>]+>"), "")
+            .replace("&quot;", "\"").replace("&amp;", "&").replace("&#039;", "'")
+            .replace("&lt;", "<").replace("&gt;", ">")
+            .replace(Regex("\n{3,}"), "\n\n")
+            .trim()
+
     private fun graphql(query: String, variables: String): JSONObject {
         val body = """{"query":${JSONObject.quote(query)},"variables":$variables}"""
             .toRequestBody("application/json".toMediaType())

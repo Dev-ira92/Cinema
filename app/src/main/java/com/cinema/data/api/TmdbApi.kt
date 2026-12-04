@@ -66,7 +66,15 @@ data class TmdbDetails(
     @SerializedName("first_air_date") val firstAirDate: String? = null,
     @SerializedName("number_of_seasons") val numberOfSeasons: Int? = null,
     @SerializedName("created_by") val createdBy: List<TmdbCreator>? = null,
-    @SerializedName("credits") val credits: TmdbCredits? = null
+    @SerializedName("credits") val credits: TmdbCredits? = null,
+    @SerializedName("seasons") val seasons: List<TmdbSeasonInfo>? = null
+)
+
+/** One season entry of a TV show (season_number 0 = specials). */
+data class TmdbSeasonInfo(
+    @SerializedName("season_number") val seasonNumber: Int? = null,
+    @SerializedName("episode_count") val episodeCount: Int? = null,
+    @SerializedName("name") val name: String? = null
 )
 
 data class TmdbEpisode(
