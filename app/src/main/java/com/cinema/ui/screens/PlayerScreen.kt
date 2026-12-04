@@ -259,7 +259,9 @@ private fun PlayerContent(
     val context   = LocalContext.current
     val activity  = remember(context) { context.findActivity() }
     val safeUrl   = remember(url) { url.takeIf { Server2.isAllowedUrl(it) } }
-    val direct    = remember(url) { url.startsWith("https://archive.org/download/") }
+    val direct    = remember(url) {
+        url.startsWith("https://archive.org/download/") || url.startsWith("content://") || url.startsWith("file://")
+    }
     val scope     = rememberCoroutineScope()
 
     // Settings

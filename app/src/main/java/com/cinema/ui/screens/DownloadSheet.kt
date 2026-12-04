@@ -8,6 +8,8 @@ import android.net.Uri
 import android.widget.Toast
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -26,6 +28,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -36,8 +39,12 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.cinema.data.DownloadProgress
+import com.cinema.data.ExtractResult
 import com.cinema.data.HlsDownloader
 import com.cinema.data.StreamExtractor
+import com.cinema.data.StreamInfo
+import com.cinema.data.saveSubtitle
 import com.cinema.data.api.ArchiveApi
 import com.cinema.data.api.ArchiveDetail
 import com.cinema.data.api.ArchiveResult
@@ -59,9 +66,12 @@ import com.cinema.ui.components.GlassSegmentedControl
 import com.cinema.ui.theme.CinemaGreen
 import com.cinema.ui.theme.CinemaHint
 import com.cinema.ui.theme.CinemaMuted
+import com.cinema.ui.theme.CinemaPrimary
+import com.cinema.ui.theme.CinemaPrimaryLight
 import com.cinema.ui.theme.CinemaRed
 import com.cinema.ui.theme.CinemaText
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 /**
  * "Download link" sheet with three sources:
@@ -90,7 +100,7 @@ fun DownloadSheet(
             modifier = Modifier.padding(bottom = 8.dp)
         )
         when (tab) {
-            0 -> MainServerTab(ctx, watchUrl, playTitle)
+            0 -> MainServerTab(ctx, watchUrl, playTitle, onPlay = { u, t -> onDismiss(); onPlay(u, t) })
             1 -> ArchiveTab(ctx, item, onPlay = { u, t -> onDismiss(); onPlay(u, t) })
             else -> TorrentTab(ctx, item, imdbId, lookupDone)
         }
@@ -99,24 +109,34 @@ fun DownloadSheet(
 
 // ── Tab 0: main server ────────────────────────────────────────────────────────
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun MainServerTab(ctx: Context, watchUrl: String?, title: String) {
-    var link by remember(watchUrl) { mutableStateOf<String?>(null) }
+private fun MainServerTab(ctx: Context, watchUrl: String?, title: String, onPlay: (String, String) -> Unit) {
+    var extracted by remember(watchUrl) { mutableStateOf<ExtractResult?>(null) }
     var busy by remember { mutableStateOf(false) }
     var failed by remember { mutableStateOf(false) }
     var attempt by remember { mutableStateOf(0) }
+    var info by remember(extracted) { mutableStateOf<StreamInfo?>(null) }
+    var infoBusy by remember(extracted) { mutableStateOf(false) }
+    var selected by remember(info) { mutableStateOf(0) }
     val progress by HlsDownloader.state.collectAsState()
+    val scope = rememberCoroutineScope()
 
     LaunchedEffect(watchUrl, attempt) {
-        if (watchUrl == null || link != null) return@LaunchedEffect
+        if (watchUrl == null || extracted != null) return@LaunchedEffect
         busy = true
         failed = false
         try {
-            link = StreamExtractor.extract(ctx, watchUrl)
-            failed = link == null
+            extracted = StreamExtractor.extract(ctx, watchUrl)
+            failed = extracted == null
         } finally {
             busy = false
         }
+    }
+    LaunchedEffect(extracted) {
+        val e = extracted ?: return@LaunchedEffect
+        infoBusy = true
+        try { info = HlsDownloader.inspect(e.streamUrl, e.subtitleUrls) } finally { infoBusy = false }
     }
 
     when {
@@ -125,41 +145,73 @@ private fun MainServerTab(ctx: Context, watchUrl: String?, title: String) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
                 GlassLoading(label = "در حال یافتن لینک از سرور…")
             }
-            Note("حدود ۱۰ تا ۲۵ ثانیه طول می‌کشد.")
+            Note("حدود ۱۰ تا ۳۰ ثانیه طول می‌کشد.")
         }
         failed -> {
             Note("لینک پیدا نشد. ممکن است این عنوان فعلاً روی سرور نباشد.")
             GlassButton("تلاش مجدد", { attempt++ }, icon = Icons.Rounded.Refresh,
                 style = GlassButtonStyle.Glass, height = 48.dp, modifier = Modifier.fillMaxWidth())
         }
-        link != null -> {
-            val url = link.orEmpty()
+        extracted != null -> {
+            val url = extracted?.streamUrl.orEmpty()
+            val inf = info
             val isHls = url.contains(".m3u8")
+
+            // Quality / size / duration
             GlassPanel {
                 Text(
-                    if (isHls) "لینک HLS (m3u8)" else "لینک مستقیم ویدیو",
+                    if (isHls) "استریم HLS" else "فایل مستقیم",
                     color = CinemaText, style = MaterialTheme.typography.titleSmall
                 )
-                Text(
-                    url, color = CinemaHint,
-                    style = MaterialTheme.typography.bodySmall.copy(textDirection = TextDirection.Ltr),
-                    maxLines = 2, overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(top = 4.dp)
-                )
-            }
-            GlassButton(
-                text = if (isHls) "دانلود داخل برنامه" else "دانلود",
-                icon = Icons.Rounded.Download,
-                enabled = !(isHls && HlsDownloader.isRunning),
-                modifier = Modifier.fillMaxWidth(),
-                onClick = {
-                    if (isHls) HlsDownloader.start(ctx, url, title)
-                    else {
-                        val ok = enqueueFileDownload(ctx, url, title, "https://${Server2.HOST}")
-                        toast(ctx, if (ok) "دانلود شروع شد" else "دانلود شروع نشد")
+                when {
+                    infoBusy -> Text("در حال بررسی کیفیت و حجم…", color = CinemaHint, style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.padding(top = 4.dp))
+                    inf == null -> Text("اطلاعات کیفیت خوانده نشد؛ دانلود ممکن است باز هم کار کند.",
+                        color = CinemaHint, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 4.dp))
+                    else -> {
+                        if (inf.durationSec > 0) Text("مدت: ${durationText(inf.durationSec)}", color = CinemaMuted,
+                            style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 4.dp))
+                        if (!inf.isHls && inf.directBytes > 0) Text("حجم: ${sizeText(inf.directBytes)}", color = CinemaMuted,
+                            style = MaterialTheme.typography.bodySmall)
                     }
                 }
-            )
+                if (inf != null && inf.variants.isNotEmpty()) {
+                    Text("کیفیت", color = CinemaMuted, style = MaterialTheme.typography.labelLarge,
+                        modifier = Modifier.padding(top = 10.dp, bottom = 4.dp))
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        inf.variants.forEachIndexed { i, v ->
+                            val size = if (v.estBytes > 0) "  ·  ~" + sizeText(v.estBytes) else ""
+                            GlassChip("${v.label}$size", selected == i, { selected = i })
+                        }
+                    }
+                }
+            }
+
+            // Download
+            val variant = inf?.variants?.getOrNull(selected)
+            val running = progress?.let { !it.finished && it.error == null } == true
+            if (isHls) {
+                GlassButton(
+                    text = if (variant != null) "دانلود ${variant.label}" + (if (variant.estBytes > 0) " (~${sizeText(variant.estBytes)})" else "")
+                           else "دانلود",
+                    icon = Icons.Rounded.Download,
+                    enabled = variant != null && !running,
+                    modifier = Modifier.fillMaxWidth(),
+                    onClick = { variant?.let { HlsDownloader.start(ctx, it, title) } }
+                )
+            } else {
+                GlassButton(
+                    text = "دانلود",
+                    icon = Icons.Rounded.Download,
+                    modifier = Modifier.fillMaxWidth(),
+                    onClick = {
+                        val ok = enqueueFileDownload(ctx, url, title, "https://${Server2.HOST}")
+                        toast(ctx, if (ok) "دانلود شروع شد (پیشرفت در اعلان)" else "دانلود شروع نشد")
+                    }
+                )
+            }
+            progress?.let { DownloadStatus(it, onPlay) }
+
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 GlassButton("کپی لینک", { copy(ctx, "stream", url) }, icon = Icons.Rounded.ContentCopy,
                     style = GlassButtonStyle.Glass, height = 48.dp, modifier = Modifier.weight(1f))
@@ -174,14 +226,44 @@ private fun MainServerTab(ctx: Context, watchUrl: String?, title: String) {
                 }, icon = Icons.AutoMirrored.Rounded.OpenInNew,
                     style = GlassButtonStyle.Glass, height = 48.dp, modifier = Modifier.weight(1f))
             }
-            progress?.let { DownloadStatus(it) }
-            Note("بعضی برنامه‌های دیگر بدون هدر سرور نمی‌توانند این لینک را باز کنند؛ دانلود داخل برنامه مطمئن‌تر است.")
+
+            // Subtitles found on the server
+            GlassPanel {
+                val subs = inf?.subtitles.orEmpty()
+                Text(
+                    if (infoBusy) "زیرنویس: در حال بررسی…"
+                    else if (subs.isEmpty()) "زیرنویس: روی این سرور پیدا نشد"
+                    else "زیرنویس: ${subs.size} مورد روی سرور هست",
+                    color = if (subs.isEmpty()) CinemaHint else CinemaGreen,
+                    style = MaterialTheme.typography.titleSmall
+                )
+                subs.forEach { t ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text(
+                            t.name, color = CinemaMuted,
+                            style = MaterialTheme.typography.bodySmall.copy(textDirection = TextDirection.Ltr),
+                            maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f)
+                        )
+                        GlassIconButton(Icons.Rounded.Download, "دانلود زیرنویس", {
+                            scope.launch {
+                                val ok = saveSubtitle(ctx, t.name, t.url)
+                                toast(ctx, if (ok) "زیرنویس ذخیره شد (Download/Cinema)" else "زیرنویس ذخیره نشد")
+                            }
+                        })
+                        GlassIconButton(Icons.Rounded.ContentCopy, "کپی لینک زیرنویس", { copy(ctx, "subtitle", t.url) })
+                    }
+                }
+            }
         }
     }
 }
 
 @Composable
-private fun DownloadStatus(p: com.cinema.data.DownloadProgress) {
+private fun DownloadStatus(p: DownloadProgress, onPlay: (String, String) -> Unit) {
     GlassPanel {
         when {
             p.error != null -> {
@@ -190,21 +272,38 @@ private fun DownloadStatus(p: com.cinema.data.DownloadProgress) {
                     height = 44.dp, modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
             }
             p.finished -> {
-                Text("دانلود تمام شد", color = CinemaGreen, style = MaterialTheme.typography.titleSmall)
+                Text("دانلود تمام شد (۱۰۰٪)", color = CinemaGreen, style = MaterialTheme.typography.titleSmall)
                 Text(
                     "ذخیره شد: ${p.savedAs.orEmpty()}", color = CinemaMuted,
                     style = MaterialTheme.typography.bodySmall.copy(textDirection = TextDirection.Ltr)
                 )
+                val uri = p.playUri
+                if (uri != null) {
+                    GlassButton(
+                        "پخش در پلیر داخلی", { onPlay(uri, p.title) }, icon = Icons.Rounded.PlayArrow,
+                        modifier = Modifier.fillMaxWidth().padding(top = 8.dp)
+                    )
+                }
                 GlassButton("بستن", { HlsDownloader.clear() }, style = GlassButtonStyle.Glass,
                     height = 44.dp, modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
             }
-            else -> {
-                Text("در حال دانلود…", color = CinemaText, style = MaterialTheme.typography.titleSmall)
+            p.merging -> {
+                Text("در حال ترکیب صدا و تصویر…", color = CinemaText, style = MaterialTheme.typography.titleSmall)
                 LinearProgressIndicator(
-                    progress = { if (p.total > 0) p.done / p.total.toFloat() else 0f },
+                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                    color = CinemaPrimary, trackColor = Color(0x33FFFFFF)
+                )
+            }
+            else -> {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text("در حال دانلود…", color = CinemaText, style = MaterialTheme.typography.titleSmall,
+                        modifier = Modifier.weight(1f))
+                    Text("${p.percent}٪", color = CinemaPrimaryLight, style = MaterialTheme.typography.titleMedium)
+                }
+                LinearProgressIndicator(
+                    progress = { p.percent / 100f },
                     modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
-                    color = com.cinema.ui.theme.CinemaPrimary,
-                    trackColor = Color(0x33FFFFFF)
+                    color = CinemaPrimary, trackColor = Color(0x33FFFFFF)
                 )
                 Text("${p.done} از ${p.total} قطعه", color = CinemaHint, style = MaterialTheme.typography.bodySmall)
                 GlassButton("لغو", { HlsDownloader.cancel() }, style = GlassButtonStyle.Glass,
@@ -399,4 +498,10 @@ private fun sizeText(bytes: Long): String = when {
     bytes <= 0 -> ""
     bytes >= 1L shl 30 -> "%.1f GB".format(bytes / (1L shl 30).toDouble())
     else -> "${bytes / (1L shl 20)} MB"
+}
+
+private fun durationText(sec: Long): String {
+    val h = sec / 3600
+    val m = (sec % 3600) / 60
+    return if (h > 0) "${h} ساعت و ${m} دقیقه" else "${m} دقیقه"
 }
