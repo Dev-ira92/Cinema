@@ -1093,7 +1093,11 @@ private fun PlayerContent(
 
         // ── Compatibility mode: the embed page itself (works like the browser) ──
         if (webMode && safeUrl != null) {
-            CompatWebPlayer(url = safeUrl, onBack = { if (interactive) onBack() else webMode = false })
+            CompatWebPlayer(
+                url = safeUrl,
+                onStreamFound = { foundUrl -> if (streamUrl == null) startPlayback(foundUrl) },
+                onBack = { if (interactive) onBack() else webMode = false }
+            )
         }
 
         // ── Controls overlay (modern, MX-style layout) ────────────────────
@@ -1338,7 +1342,11 @@ private fun PlayerPill(icon: ImageVector, label: String, onClick: () -> Unit, hi
  */
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
-private fun CompatWebPlayer(url: String, onBack: () -> Unit) {
+private fun CompatWebPlayer(
+    url: String,
+    onStreamFound: (String) -> Unit = {},
+    onBack: () -> Unit
+) {
     var customView by remember { mutableStateOf<View?>(null) }
     var customCallback by remember { mutableStateOf<WebChromeClient.CustomViewCallback?>(null) }
     val web = remember { mutableStateOf<WebView?>(null) }
@@ -1367,8 +1375,18 @@ private fun CompatWebPlayer(url: String, onBack: () -> Unit) {
                         mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
                         userAgentString = WebSettings.getDefaultUserAgent(ctx)
                             .replace("; wv", "").replace(" Version/4.0", "")
+                        // برای render کپچای canvas/WebGL روی Android 14+
+                        setSupportZoom(false)
+                        builtInZoomControls = false
                     }
                     wv.setBackgroundColor(android.graphics.Color.BLACK)
+
+                    // ── Stream intercept: بعد از حل کپچا stream URL رو پیدا میکنه ──
+                    wv.addJavascriptInterface(JsBridge { foundUrl ->
+                        if (SUB_URL_REGEX.containsMatchIn(foundUrl)) return@JsBridge
+                        if (isStreamUrl(foundUrl)) wv.post { onStreamFound(foundUrl) }
+                    }, "Cinema")
+
                     wv.webChromeClient = object : WebChromeClient() {
                         override fun onShowCustomView(view: View?, callback: CustomViewCallback?) {
                             customView = view
@@ -1378,11 +1396,21 @@ private fun CompatWebPlayer(url: String, onBack: () -> Unit) {
                             customView = null
                             customCallback = null
                         }
+                        // کپچای rotate از canvas استفاده میکنه — permission grant لازمه
+                        @android.annotation.TargetApi(android.os.Build.VERSION_CODES.LOLLIPOP)
+                        override fun onPermissionRequest(request: android.webkit.PermissionRequest?) {
+                            request?.grant(request.resources)
+                        }
                     }
                     wv.webViewClient = object : WebViewClient() {
                         override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
                             val u = request?.url?.toString() ?: return true
                             return !Server2.isAllowedUrl(u)   // block redirects away from the player host
+                        }
+                        override fun onPageFinished(view: WebView?, u: String?) {
+                            // INTERCEPT_JS رو در هر صفحه‌ای که لود میشه inject میکنه
+                            // (streamimdb embed و nextgencloudfabric embed هر دو)
+                            view?.evaluateJavascript(INTERCEPT_JS, null)
                         }
                     }
                     web.value = wv
