@@ -53,6 +53,7 @@ object AppPrefs {
     private const val KEY_HAPTICS          = "haptics"
     private const val KEY_SHOW_REMAINING   = "show_remaining"
     private const val KEY_AUTO_FULLSCREEN  = "auto_fullscreen"
+    private const val KEY_SOURCE           = "play_source"
 
     private fun prefs(context: Context) =
         context.applicationContext.getSharedPreferences(FILE, Context.MODE_PRIVATE)
@@ -165,6 +166,13 @@ object AppPrefs {
 
     fun setAutoFullscreen(context: Context, v: Boolean) {
         prefs(context).edit().putBoolean(KEY_AUTO_FULLSCREEN, v).apply()
+    }
+
+    /** Last chosen play source: 0 = server 1, 1 = server 2, 2 = torrent. */
+    fun playSource(context: Context): Int = prefs(context).getInt(KEY_SOURCE, 0).coerceIn(0, 2)
+
+    fun setPlaySource(context: Context, v: Int) {
+        prefs(context).edit().putInt(KEY_SOURCE, v.coerceIn(0, 2)).apply()
     }
 
     // ── Reset ─────────────────────────────────────────────────────────────
