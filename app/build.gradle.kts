@@ -14,9 +14,6 @@ android {
         versionCode   = 1
         versionName   = "1.0"
 
-        // The torrent engine ships native code for every ABI: keep the two that real phones use.
-        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
-
         val tmdbKey = (providers.gradleProperty("TMDB_API_KEY").orNull
             ?: System.getenv("TMDB_API_KEY")
             ?: "b8682ea087c2699ba1eb9caab08d9077")
@@ -85,7 +82,6 @@ dependencies {
     implementation("androidx.media3:media3-exoplayer:1.3.1")
     implementation("androidx.media3:media3-exoplayer-hls:1.3.1")
     implementation("androidx.media3:media3-exoplayer-dash:1.3.1")
-    implementation("com.frostwire:jlibtorrent-android:2.1.3.0")
     implementation("androidx.media3:media3-ui:1.3.1")
     implementation("androidx.media3:media3-datasource-okhttp:1.3.1")
 
