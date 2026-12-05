@@ -12,6 +12,8 @@ dependencyResolutionManagement {
     repositories {
         google()
         mavenCentral()
+        // jlibtorrent (torrent engine used for in-app torrent streaming)
+        maven { url = uri("https://dl.frostwire.com/maven") }
     }
 }
 
