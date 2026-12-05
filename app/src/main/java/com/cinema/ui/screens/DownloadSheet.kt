@@ -44,6 +44,7 @@ import com.cinema.data.ExtractResult
 import com.cinema.data.HlsDownloader
 import com.cinema.data.StreamExtractor
 import com.cinema.data.StreamInfo
+import com.cinema.data.TorrentStreamer
 import com.cinema.data.saveSubtitle
 import com.cinema.data.api.ArchiveApi
 import com.cinema.data.api.ArchiveDetail
@@ -89,12 +90,22 @@ fun DownloadSheet(
     playTitle: String,
     onPlay: (url: String, title: String) -> Unit,
     onDismiss: () -> Unit,
-    showTorrent: Boolean = true
+    showTorrent: Boolean = true,
+    initialTab: Int = 0,
+    season: Int? = null,
+    episode: Int? = null
 ) {
     val ctx = LocalContext.current
-    var tab by remember { mutableStateOf(0) }
+    var tab by remember { mutableStateOf(if (showTorrent) initialTab else initialTab.coerceAtMost(1)) }
 
-    GlassBottomSheet(onDismiss = onDismiss, title = "لینک دانلود") {
+    // Closing the sheet by hand cancels a torrent that is still connecting / buffering.
+    val dismissByUser = {
+        val phase = TorrentStreamer.state.value.phase
+        if (phase != TorrentStreamer.Phase.Ready) TorrentStreamer.stop()
+        onDismiss()
+    }
+
+    GlassBottomSheet(onDismiss = dismissByUser, title = if (tab == 2) "پخش و دانلود تورنت" else "لینک دانلود") {
         GlassSegmentedControl(
             options = if (showTorrent) listOf("سرور اصلی", "آرشیو", "تورنت") else listOf("سرور اصلی", "آرشیو"),
             selectedIndex = tab,
@@ -104,7 +115,10 @@ fun DownloadSheet(
         when (tab) {
             0 -> MainServerTab(ctx, watchUrl, playTitle, onPlay = { u, t -> onDismiss(); onPlay(u, t) })
             1 -> ArchiveTab(ctx, title, year, onPlay = { u, t -> onDismiss(); onPlay(u, t) })
-            else -> TorrentTab(ctx, title, isTv, imdbId, lookupDone)
+            else -> TorrentTab(
+                ctx, title, isTv, imdbId, lookupDone, season, episode,
+                onPlayLocal = { u, t -> onDismiss(); onPlay(u, t) }
+            )
         }
     }
 }
@@ -420,13 +434,24 @@ private fun FileRow(ctx: Context, v: ArchiveVideo, play: (() -> Unit)?) {
     }
 }
 
-// ── Tab 2: torrent (magnet) ───────────────────────────────────────────────────
+// ── Tab 2: torrent (stream / magnet) ──────────────────────────────────────────
 
 @Composable
-private fun TorrentTab(ctx: Context, title: String, isTv: Boolean, imdbId: String?, lookupDone: Boolean) {
+private fun TorrentTab(
+    ctx: Context,
+    title: String,
+    isTv: Boolean,
+    imdbId: String?,
+    lookupDone: Boolean,
+    season: Int?,
+    episode: Int?,
+    onPlayLocal: (String, String) -> Unit
+) {
     var list by remember { mutableStateOf<List<TorrentOption>?>(null) }
     var busy by remember { mutableStateOf(false) }
     var attempt by remember { mutableStateOf(0) }
+    var magnetText by remember { mutableStateOf("") }
+    val stream by TorrentStreamer.state.collectAsState()
 
     LaunchedEffect(imdbId, attempt) {
         val id = imdbId ?: return@LaunchedEffect
@@ -435,24 +460,80 @@ private fun TorrentTab(ctx: Context, title: String, isTv: Boolean, imdbId: Strin
         try { list = TorrentApi.forMovie(id, title) } finally { busy = false }
     }
 
-    when {
-        isTv -> Note("لینک تورنت فعلاً فقط برای فیلم‌ها در دسترس است.")
-        imdbId == null && !lookupDone -> Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) { GlassLoading() }
-        imdbId == null -> Note("شناسه IMDb این فیلم پیدا نشد.")
-        busy -> Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) { GlassLoading(label = "در حال جستجو…") }
-        list == null -> {
-            Note("اتصال به منبع تورنت برقرار نشد.")
-            GlassButton("تلاش مجدد", { attempt++ }, icon = Icons.Rounded.Refresh,
-                style = GlassButtonStyle.Glass, height = 48.dp, modifier = Modifier.fillMaxWidth())
+    // As soon as enough is buffered, open the in-app player.
+    var launched by remember { mutableStateOf(false) }
+    LaunchedEffect(stream.phase) {
+        if (stream.phase == TorrentStreamer.Phase.Ready && !launched) {
+            launched = true
+            stream.url?.let { onPlayLocal(it, title) }
         }
-        list.orEmpty().isEmpty() -> Note("برای این فیلم لینکی پیدا نشد.")
-        else -> {
-            Text(
-                "با یک برنامه‌ی تورنت (مثل µTorrent یا LibreTorrent) باز می‌شود.",
-                color = CinemaMuted, style = MaterialTheme.typography.bodySmall,
-                modifier = Modifier.padding(horizontal = 4.dp)
+    }
+
+    fun play(magnet: String) {
+        launched = false
+        TorrentStreamer.start(ctx, magnet, title, season, episode)
+    }
+
+    // ── Streaming status ────────────────────────────────────────────────────
+    if (stream.phase != TorrentStreamer.Phase.Idle) {
+        GlassPanel {
+            when (stream.phase) {
+                TorrentStreamer.Phase.Metadata -> {
+                    Text("در حال دریافت اطلاعات تورنت…", color = CinemaText, style = MaterialTheme.typography.titleSmall)
+                    LinearProgressIndicator(
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                        color = CinemaPrimary, trackColor = Color(0x33FFFFFF)
+                    )
+                    Text("اگر سید فعال نباشد تا یک دقیقه طول می‌کشد.", color = CinemaHint, style = MaterialTheme.typography.bodySmall)
+                }
+                TorrentStreamer.Phase.Buffering, TorrentStreamer.Phase.Ready -> {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text("در حال آماده‌سازی پخش…", color = CinemaText, style = MaterialTheme.typography.titleSmall,
+                            modifier = Modifier.weight(1f))
+                        Text("${stream.bufferPercent}٪", color = CinemaPrimaryLight, style = MaterialTheme.typography.titleMedium)
+                    }
+                    LinearProgressIndicator(
+                        progress = { stream.bufferPercent / 100f },
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                        color = CinemaPrimary, trackColor = Color(0x33FFFFFF)
+                    )
+                    Text(
+                        "${stream.peers} همتا  ·  ${stream.speedKb} KB/s  ·  ${stream.name}",
+                        color = CinemaHint,
+                        style = MaterialTheme.typography.bodySmall.copy(textDirection = TextDirection.Ltr),
+                        maxLines = 1, overflow = TextOverflow.Ellipsis
+                    )
+                }
+                TorrentStreamer.Phase.Error -> {
+                    Text(stream.error.orEmpty(), color = CinemaRed, style = MaterialTheme.typography.bodyMedium)
+                }
+                else -> Unit
+            }
+            GlassButton(
+                text = if (stream.phase == TorrentStreamer.Phase.Error) "بستن" else "لغو",
+                onClick = { TorrentStreamer.stop() },
+                style = GlassButtonStyle.Glass, height = 44.dp,
+                modifier = Modifier.fillMaxWidth().padding(top = 10.dp)
             )
-            list.orEmpty().forEach { opt ->
+        }
+    }
+
+    val streaming = stream.phase == TorrentStreamer.Phase.Metadata ||
+        stream.phase == TorrentStreamer.Phase.Buffering
+
+    // ── Movies: ready-made options ──────────────────────────────────────────
+    if (!isTv) {
+        when {
+            imdbId == null && !lookupDone -> Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) { GlassLoading() }
+            imdbId == null -> Note("شناسه IMDb این فیلم پیدا نشد.")
+            busy -> Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) { GlassLoading(label = "در حال جستجو…") }
+            list == null -> {
+                Note("اتصال به منبع تورنت برقرار نشد.")
+                GlassButton("تلاش مجدد", { attempt++ }, icon = Icons.Rounded.Refresh,
+                    style = GlassButtonStyle.Glass, height = 48.dp, modifier = Modifier.fillMaxWidth())
+            }
+            list.orEmpty().isEmpty() -> Note("برای این فیلم لینکی پیدا نشد.")
+            else -> list.orEmpty().forEach { opt ->
                 GlassPanel(contentPadding = PaddingValues(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 8.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         Column(Modifier.weight(1f)) {
@@ -461,20 +542,49 @@ private fun TorrentTab(ctx: Context, title: String, isTv: Boolean, imdbId: Strin
                             Text("${opt.size}  ·  ${opt.seeds} سید", color = CinemaHint,
                                 style = MaterialTheme.typography.bodySmall)
                         }
-                        GlassIconButton(Icons.Rounded.ContentCopy, "کپی لینک", { copy(ctx, "magnet", opt.magnet) })
-                        GlassIconButton(Icons.Rounded.Download, "دانلود ${opt.quality}", {
+                        GlassIconButton(Icons.Rounded.PlayArrow, "پخش ${opt.quality}", { play(opt.magnet) },
+                            selected = true, enabled = !streaming)
+                        GlassIconButton(Icons.Rounded.Download, "دانلود با برنامه‌ی تورنت", {
                             val ok = runCatching {
                                 ctx.startActivity(
                                     Intent(Intent.ACTION_VIEW, Uri.parse(opt.magnet)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                                 )
                             }.isSuccess
                             if (!ok) toast(ctx, "برنامه‌ی تورنت نصب نیست. لینک را کپی کنید.")
-                        }, selected = true)
+                        })
+                        GlassIconButton(Icons.Rounded.ContentCopy, "کپی لینک", { copy(ctx, "magnet", opt.magnet) })
                     }
                 }
             }
         }
+    } else {
+        Note("برای سریال و انیمه لینک مگنت قسمت یا فصل را در کادر زیر بچسبانید.")
     }
+
+    // ── Any magnet link (series, anime, other films) ────────────────────────
+    GlassSearchBar(
+        query = magnetText,
+        onQueryChange = { magnetText = it.trim() },
+        placeholder = "چسباندن لینک magnet:?xt=…"
+    )
+    val validMagnet = magnetText.startsWith("magnet:?")
+    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        GlassButton(
+            "پخش", { play(magnetText) }, icon = Icons.Rounded.PlayArrow,
+            enabled = validMagnet && !streaming, height = 48.dp, modifier = Modifier.weight(1f)
+        )
+        GlassButton(
+            "دانلود", {
+                val ok = runCatching {
+                    ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(magnetText)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                }.isSuccess
+                if (!ok) toast(ctx, "برنامه‌ی تورنت نصب نیست.")
+            },
+            icon = Icons.Rounded.Download, style = GlassButtonStyle.Glass,
+            enabled = validMagnet, height = 48.dp, modifier = Modifier.weight(1f)
+        )
+    }
+    Note("پخش تورنت هم‌زمان با دانلود انجام می‌شود و بعد از بستن پلیر پاک می‌شود. صدای DTS روی بیشتر گوشی‌ها پخش نمی‌شود.")
 }
 
 // ── helpers ───────────────────────────────────────────────────────────────────

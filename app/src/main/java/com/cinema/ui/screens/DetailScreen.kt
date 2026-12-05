@@ -222,6 +222,13 @@ fun DetailScreen(
     }
 
     // Build the player URL — TV needs season+episode in path
+    // Play source chosen by the user: 0 = server 1, 1 = server 2, 2 = torrent
+    var source by rememberSaveable { mutableStateOf(AppPrefs.playSource(context)) }
+    var sheetTab by remember { mutableStateOf(0) }
+    val watchUrl2 = remember(item.tmdbId, item.isTv, selectedSeason, selectedEpisode) {
+        if (item.isTv) Server2.tvUrl2(item.tmdbId, selectedSeason, selectedEpisode)
+        else Server2.movieUrl2(item.tmdbId)
+    }
     val watchUrl = remember(item.tmdbId, item.isTv, selectedSeason, selectedEpisode) {
         if (item.isTv)
             Server2.tvUrl(item.tmdbId, selectedSeason, selectedEpisode)
@@ -355,8 +362,9 @@ fun DetailScreen(
                     .navigationBarsPadding(),
                 verticalArrangement = Arrangement.spacedBy(20.dp)
             ) {
-                val ready     = watchUrl != null && !notAired
-                val preparing = watchUrl == null && !lookupDone
+                val chosenUrl = when (source) { 0 -> watchUrl; 1 -> watchUrl2; else -> "torrent" }
+                val ready     = chosenUrl != null && !notAired
+                val preparing = source == 0 && watchUrl == null && !lookupDone
 
                 // Season / episode selector (TV only)
                 if (item.isTv && details != null) {
@@ -427,22 +435,39 @@ fun DetailScreen(
                     }
                 }
 
-                // Watch button
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                // Source picker + watch button
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("منبع پخش", color = CinemaMuted, style = MaterialTheme.typography.labelLarge,
+                            modifier = Modifier.padding(end = 4.dp))
+                        listOf("سرور ۱", "سرور ۲", "تورنت").forEachIndexed { i, label ->
+                            GlassChip(label, source == i, { source = i; AppPrefs.setPlaySource(context, i) })
+                        }
+                    }
                     GlassButton(
                         text = when {
                             preparing -> "در حال آماده‌سازی…"
                             notAired  -> "هنوز پخش نشده"
                             !ready    -> "در دسترس نیست"
+                            source == 2 -> "پخش از تورنت"
                             item.isTv -> "تماشا · فصل $selectedSeason قسمت $selectedEpisode"
                             else      -> "تماشای فیلم"
                         },
                         onClick = {
-                            watchUrl?.let { url ->
-                                val epTitle = if (item.isTv)
-                                    "${item.title} S${selectedSeason}E${selectedEpisode}"
-                                else item.title
-                                onPlay(url, epTitle)
+                            if (source == 2) {
+                                sheetTab = 2
+                                showDownload = true
+                            } else {
+                                chosenUrl?.let { url ->
+                                    val epTitle = if (item.isTv)
+                                        "${item.title} S${selectedSeason}E${selectedEpisode}"
+                                    else item.title
+                                    onPlay(url, epTitle)
+                                }
                             }
                         },
                         icon = if (ready) Icons.Rounded.PlayArrow else null,
@@ -450,7 +475,14 @@ fun DetailScreen(
                         loading = preparing,
                         modifier = Modifier.fillMaxWidth()
                     )
-                    if (watchUrl == null && lookupDone) {
+                    if (source == 1) {
+                        Text(
+                            "سرور ۲ یک کپچا (چرخاندن تصویر) دارد؛ آن را یک بار حل کنید تا فیلم پخش شود.",
+                            color = CinemaHint, style = MaterialTheme.typography.bodySmall,
+                            textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                    if (source == 0 && watchUrl == null && lookupDone) {
                         Text(
                             "پلیر این عنوان پیدا نشد.",
                             color = CinemaHint,
@@ -466,7 +498,7 @@ fun DetailScreen(
                     icon = Icons.Rounded.Download,
                     style = GlassButtonStyle.Glass,
                     height = 50.dp,
-                    onClick = { showDownload = true },
+                    onClick = { sheetTab = 0; showDownload = true },
                     modifier = Modifier.fillMaxWidth()
                 )
 
@@ -602,7 +634,10 @@ fun DetailScreen(
             watchUrl = watchUrl,
             playTitle = if (item.isTv) "${item.title} S${selectedSeason}E${selectedEpisode}" else item.title,
             onPlay = onPlay,
-            onDismiss = { showDownload = false }
+            onDismiss = { showDownload = false },
+            initialTab = sheetTab,
+            season = if (item.isTv) selectedSeason else null,
+            episode = if (item.isTv) selectedEpisode else null
         )
     }
 }

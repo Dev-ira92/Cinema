@@ -31,6 +31,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import com.cinema.ui.components.GlassOptionRow
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import java.util.Locale
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.VolumeOff
@@ -209,6 +211,33 @@ private fun formatTime(ms: Long): String {
 
 // ── JS Bridge ─────────────────────────────────────────────────────────────────
 
+private val SUB_URL_REGEX = Regex("\\.(vtt|srt|ass|ssa)(\\?|#|$)", RegexOption.IGNORE_CASE)
+
+private fun langKey(code: String?): String {
+    val c = code.orEmpty().lowercase()
+    return if (c.startsWith("per") || c.startsWith("fas")) "fa" else c.take(2)
+}
+
+/** Best-effort language guess from a subtitle file name ("Persian.vtt", "movie.en.srt"…). */
+private fun guessSubLang(name: String): String? {
+    val n = name.lowercase()
+    fun has(vararg tokens: String) = tokens.any { Regex("(^|[^a-z])" + it + "([^a-z]|$)").containsMatchIn(n) }
+    return when {
+        has("persian", "farsi", "fa", "per", "fas") -> "fa"
+        has("english", "en", "eng") -> "en"
+        has("arabic", "ar", "ara") -> "ar"
+        has("spanish", "es", "spa") -> "es"
+        has("french", "fr", "fre", "fra") -> "fr"
+        has("german", "de", "ger", "deu") -> "de"
+        has("turkish", "tr", "tur") -> "tr"
+        has("russian", "ru", "rus") -> "ru"
+        has("japanese", "ja", "jpn") -> "ja"
+        has("korean", "ko", "kor") -> "ko"
+        has("chinese", "zh", "chi", "zho") -> "zh"
+        else -> null
+    }
+}
+
 internal class JsBridge(private val onUrl: (String) -> Unit) {
     @JavascriptInterface
     fun postUrl(url: String) { onUrl(url) }
@@ -277,8 +306,10 @@ private fun PlayerContent(
     val activity  = remember(context) { context.findActivity() }
     val safeUrl   = remember(url) { url.takeIf { Server2.isAllowedUrl(it) } }
     val direct    = remember(url) {
-        url.startsWith("https://archive.org/download/") || url.startsWith("content://") || url.startsWith("file://")
+        url.startsWith("https://archive.org/download/") || url.startsWith("content://") ||
+            url.startsWith("file://") || url.startsWith("http://127.0.0.1")
     }
+    val interactive = remember(url) { Server2.isInteractive(url) }
     val scope     = rememberCoroutineScope()
 
     // Settings
@@ -325,7 +356,9 @@ private fun PlayerContent(
     }
 
     val webView = remember { mutableStateOf<WebView?>(null) }
-    var webMode by remember { mutableStateOf(false) }   // compatibility mode: show the embed page itself
+    var webMode by remember { mutableStateOf(interactive) }   // compatibility mode: show the embed page itself
+    var autoFallbackDone by remember { mutableStateOf(false) }
+    val subs = remember { java.util.Collections.synchronizedList(mutableListOf<String>()) }
 
     // Auto-hide controls: one timer (a new interaction restarts it), never hides while seeking or in a menu.
     val hideJob = remember { arrayOfNulls<Job>(1) }
@@ -370,41 +403,59 @@ private fun PlayerContent(
         streamUrl = sUrl
         state     = PlayerState.Buffering
 
-        val dataSourceFactory = OkHttpDataSource.Factory(
-            OkHttpClient.Builder().addInterceptor { chain ->
-                chain.proceed(
-                    chain.request().newBuilder()
-                        .header("Referer", "https://${Server2.HOST}")
-                        .header("Origin",  "https://${Server2.HOST}")
-                        .header("User-Agent",
-                            "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/124.0 Safari/537.36")
-                        .build()
-                )
-            }.build()
-        )
+        scope.launch {
+            // Subtitle files are usually requested a moment after the video link appears.
+            if (!direct && subs.isEmpty()) delay(1500)
 
-        val mediaItem = ExoMediaItem.Builder()
-            .setUri(Uri.parse(sUrl))
-            .apply { if (sUrl.contains(".m3u8")) setMimeType(MimeTypes.APPLICATION_M3U8) }
-            .build()
+            val dataSourceFactory = OkHttpDataSource.Factory(
+                OkHttpClient.Builder().addInterceptor { chain ->
+                    chain.proceed(
+                        chain.request().newBuilder()
+                            .header("Referer", "https://${Server2.HOST}")
+                            .header("Origin",  "https://${Server2.HOST}")
+                            .header("User-Agent",
+                                "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/124.0 Safari/537.36")
+                            .build()
+                    )
+                }.build()
+            )
 
-        try {
-            if (sUrl.contains(".m3u8")) {
-                exoPlayer.setMediaSource(
-                    HlsMediaSource.Factory(
-                        DefaultDataSource.Factory(context, dataSourceFactory)
-                    ).createMediaSource(mediaItem)
-                )
-            } else {
-                exoPlayer.setMediaItem(mediaItem)
+            val prefLang = langKey(AppPrefs.subtitleLang(context))
+            val subConfigs = subs.toList().distinct().take(8).mapIndexed { i, u ->
+                val clean = u.substringBefore('?')
+                val mime = when (clean.substringAfterLast('.').lowercase()) {
+                    "srt" -> MimeTypes.APPLICATION_SUBRIP
+                    "ass", "ssa" -> MimeTypes.TEXT_SSA
+                    else -> MimeTypes.TEXT_VTT
+                }
+                val name = clean.substringAfterLast('/').substringBeforeLast('.')
+                val lang = guessSubLang(name)
+                ExoMediaItem.SubtitleConfiguration.Builder(Uri.parse(u))
+                    .setMimeType(mime)
+                    .setLanguage(lang)
+                    .setLabel(name.ifBlank { "Subtitle ${i + 1}" })
+                    .setSelectionFlags(if (lang != null && lang == prefLang) C.SELECTION_FLAG_DEFAULT else 0)
+                    .build()
             }
-            exoPlayer.prepare()
-            webView.value?.let { w -> w.stopLoading(); w.loadUrl("about:blank"); w.onPause() }
-            showControls()
-        } catch (e: Exception) {
-            // e.g. a stream type without a media-source factory: show the error screen instead of crashing.
-            android.util.Log.w("CinemaPlayer", "Could not start playback", e)
-            state = PlayerState.Error("پخش این ویدیو انجام نشد.\nدوباره تلاش کنید.")
+
+            val mediaItem = ExoMediaItem.Builder()
+                .setUri(Uri.parse(sUrl))
+                .apply { if (sUrl.contains(".m3u8")) setMimeType(MimeTypes.APPLICATION_M3U8) }
+                .setSubtitleConfigurations(subConfigs)
+                .build()
+
+            try {
+                exoPlayer.setMediaSource(
+                    DefaultMediaSourceFactory(DefaultDataSource.Factory(context, dataSourceFactory))
+                        .createMediaSource(mediaItem)
+                )
+                exoPlayer.prepare()
+                webView.value?.let { w -> w.stopLoading(); w.loadUrl("about:blank"); w.onPause() }
+                showControls()
+            } catch (e: Exception) {
+                android.util.Log.w("CinemaPlayer", "Could not start playback", e)
+                state = PlayerState.Error("پخش این ویدیو انجام نشد.\nدوباره تلاش کنید.")
+            }
         }
     }
 
@@ -493,8 +544,31 @@ private fun PlayerContent(
     }
     // Audio / subtitle track changes
     DisposableEffect(exoPlayer) {
+        var autoPicked = false
         val l = object : Player.Listener {
-            override fun onTracksChanged(tracks: Tracks) { tracksTick++ }
+            override fun onTracksChanged(tracks: Tracks) {
+                tracksTick++
+                val textGroups = tracks.groups.filter { it.type == C.TRACK_TYPE_TEXT }
+                if (!autoPicked && textGroups.isNotEmpty()) {
+                    autoPicked = true
+                    val pref = langKey(AppPrefs.subtitleLang(context))
+                    if (pref.isBlank()) {
+                        exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters.buildUpon()
+                            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).build()
+                    } else if (textGroups.none { it.isSelected }) {
+                        for (g in textGroups) {
+                            val idx = (0 until g.length).firstOrNull { langKey(g.getTrackFormat(it).language) == pref }
+                            if (idx != null) {
+                                exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters.buildUpon()
+                                    .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+                                    .setOverrideForType(TrackSelectionOverride(g.mediaTrackGroup, idx))
+                                    .build()
+                                break
+                            }
+                        }
+                    }
+                }
+            }
         }
         exoPlayer.addListener(l)
         onDispose { exoPlayer.removeListener(l) }
@@ -528,10 +602,36 @@ private fun PlayerContent(
     // ── Extraction timeout ────────────────────────────────────────────────
     LaunchedEffect(extractTry) {
         if (direct) { startPlayback(url); return@LaunchedEffect }
+        if (interactive) return@LaunchedEffect
         if (safeUrl == null) { state = PlayerState.Error("آدرس پخش معتبر نیست."); return@LaunchedEffect }
         delay(25_000)
         if (state == PlayerState.Extracting)
             state = PlayerState.Error("لینک پخش پیدا نشد.\nممکن است این محتوا فعلاً در دسترس نباشد.")
+    }
+
+    // A torrent stream lives only as long as its player.
+    DisposableEffect(Unit) {
+        onDispose { if (url.startsWith("http://127.0.0.1")) com.cinema.data.TorrentStreamer.stop() }
+    }
+
+    // Never stay on an endless spinner: after 25s without a duration, treat it as a failure.
+    LaunchedEffect(streamUrl, state is PlayerState.Buffering) {
+        if (streamUrl != null && state is PlayerState.Buffering) {
+            delay(25_000)
+            if (state is PlayerState.Buffering && exoPlayer.duration <= 0L) {
+                exoPlayer.stop()
+                state = PlayerState.Error("ویدیو بارگذاری نشد.")
+            }
+        }
+    }
+    // On the first failure open the embed page itself (it works like the browser).
+    LaunchedEffect(state) {
+        if (state is PlayerState.Error && safeUrl != null && !webMode && !autoFallbackDone) {
+            autoFallbackDone = true
+            delay(600)
+            exoPlayer.pause()
+            webMode = true
+        }
     }
 
     // ── Root ──────────────────────────────────────────────────────────────
@@ -558,6 +658,7 @@ private fun PlayerContent(
                             cacheMode = WebSettings.LOAD_DEFAULT
                         }
                         wv.addJavascriptInterface(JsBridge { foundUrl ->
+                            if (SUB_URL_REGEX.containsMatchIn(foundUrl)) subs.add(foundUrl)
                             if (isStreamUrl(foundUrl)) wv.post { startPlayback(foundUrl) }
                         }, "Cinema")
                         wv.webChromeClient = object : WebChromeClient() {}
@@ -757,7 +858,7 @@ private fun PlayerContent(
         }
 
         // ── Buffering ─────────────────────────────────────────────────────
-        if (state is PlayerState.Buffering && streamUrl != null) {
+        if (state is PlayerState.Buffering && streamUrl != null && !controlsVisible) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 GlassLoading(label = "در حال بارگذاری…")
             }
@@ -766,11 +867,14 @@ private fun PlayerContent(
         // ── Gesture feedback ──────────────────────────────────────────────
         gestureHint?.let { hint ->
             Box(
-                modifier = Modifier.fillMaxSize().padding(horizontal = 56.dp),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 56.dp)
+                    .padding(top = if (hint.side == HintSide.Center) 72.dp else 0.dp),
                 contentAlignment = when (hint.side) {
                     HintSide.Left   -> Alignment.CenterStart
                     HintSide.Right  -> Alignment.CenterEnd
-                    HintSide.Center -> Alignment.Center
+                    HintSide.Center -> Alignment.TopCenter
                 }
             ) {
                 Column(
@@ -833,13 +937,14 @@ private fun PlayerContent(
             }
         }
 
-        // ── Audio / subtitle menu ─────────────────────────────────────────
+        // ── Audio / subtitle menu (two tidy columns) ─────────────────────
         if (showTracksMenu) {
-            val groups = remember(tracksTick) { exoPlayer.currentTracks.groups }
+            val groups = remember(tracksTick, showTracksMenu) { exoPlayer.currentTracks.groups }
             fun label(f: Format, i: Int, prefix: String): String =
-                f.label ?: f.language?.let { code ->
-                    Locale(code).displayLanguage.ifBlank { code }
-                } ?: "$prefix ${i + 1}"
+                f.label ?: f.language?.let { code -> Locale(code).displayLanguage.ifBlank { code } } ?: "$prefix ${i + 1}"
+            val textOff = exoPlayer.trackSelectionParameters.disabledTrackTypes.contains(C.TRACK_TYPE_TEXT) ||
+                groups.none { it.type == C.TRACK_TYPE_TEXT && it.isSelected }
+
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -848,70 +953,85 @@ private fun PlayerContent(
                 contentAlignment = Alignment.Center
             ) {
                 GlassPanel(
-                    modifier = Modifier.padding(24.dp).widthIn(max = 380.dp),
+                    modifier = Modifier.padding(20.dp).widthIn(max = 620.dp),
                     level = GlassLevel.Overlay,
                     shape = CinemaShapes.xlarge
                 ) {
-                    Column(Modifier.heightIn(max = 300.dp).verticalScroll(rememberScrollState())) {
-                        Text("صدا", color = CinemaText, style = MaterialTheme.typography.titleMedium,
-                            modifier = Modifier.padding(bottom = 6.dp))
-                        var audioCount = 0
-                        groups.forEach { g ->
-                            if (g.type == C.TRACK_TYPE_AUDIO) {
-                                for (i in 0 until g.length) {
-                                    val f = g.getTrackFormat(i)
-                                    audioCount++
-                                    GlassChip(
-                                        label = label(f, audioCount - 1, "Audio"),
-                                        selected = g.isTrackSelected(i),
-                                        onClick = {
-                                            exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
-                                                .buildUpon()
-                                                .setOverrideForType(TrackSelectionOverride(g.mediaTrackGroup, i))
-                                                .build()
-                                            showTracksMenu = false
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(16.dp)
+                    ) {
+                        // Audio
+                        Column(Modifier.weight(1f)) {
+                            Text("صدا", color = CinemaText, style = MaterialTheme.typography.titleMedium,
+                                modifier = Modifier.padding(bottom = 8.dp))
+                            Column(
+                                modifier = Modifier.heightIn(max = 260.dp).verticalScroll(rememberScrollState()),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                var n = 0
+                                groups.forEach { g ->
+                                    if (g.type == C.TRACK_TYPE_AUDIO) {
+                                        for (i in 0 until g.length) {
+                                            n++
+                                            GlassOptionRow(
+                                                label = label(g.getTrackFormat(i), n - 1, "Audio"),
+                                                selected = g.isTrackSelected(i),
+                                                onClick = {
+                                                    exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
+                                                        .buildUpon()
+                                                        .setOverrideForType(TrackSelectionOverride(g.mediaTrackGroup, i))
+                                                        .build()
+                                                    showTracksMenu = false
+                                                }
+                                            )
                                         }
-                                    )
+                                    }
                                 }
+                                if (n == 0) Text("ترک صدای دیگری نیست", color = CinemaMuted,
+                                    style = MaterialTheme.typography.bodySmall)
                             }
                         }
-                        if (audioCount == 0) Text("—", color = CinemaMuted)
-
-                        Text("زیرنویس", color = CinemaText, style = MaterialTheme.typography.titleMedium,
-                            modifier = Modifier.padding(top = 12.dp, bottom = 6.dp))
-                        val textOff = exoPlayer.trackSelectionParameters.disabledTrackTypes.contains(C.TRACK_TYPE_TEXT) ||
-                            groups.none { it.type == C.TRACK_TYPE_TEXT && it.isSelected }
-                        GlassChip(
-                            label = "خاموش",
-                            selected = textOff,
-                            onClick = {
-                                exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters.buildUpon()
-                                    .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).build()
-                                showTracksMenu = false
-                            }
-                        )
-                        var textCount = 0
-                        groups.forEach { g ->
-                            if (g.type == C.TRACK_TYPE_TEXT) {
-                                for (i in 0 until g.length) {
-                                    val f = g.getTrackFormat(i)
-                                    textCount++
-                                    GlassChip(
-                                        label = label(f, textCount - 1, "Subtitle"),
-                                        selected = !textOff && g.isTrackSelected(i),
-                                        onClick = {
-                                            exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters.buildUpon()
-                                                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
-                                                .setOverrideForType(TrackSelectionOverride(g.mediaTrackGroup, i))
-                                                .build()
-                                            showTracksMenu = false
+                        // Subtitles
+                        Column(Modifier.weight(1f)) {
+                            Text("زیرنویس", color = CinemaText, style = MaterialTheme.typography.titleMedium,
+                                modifier = Modifier.padding(bottom = 8.dp))
+                            Column(
+                                modifier = Modifier.heightIn(max = 260.dp).verticalScroll(rememberScrollState()),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                GlassOptionRow(
+                                    label = "خاموش",
+                                    selected = textOff,
+                                    onClick = {
+                                        exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters.buildUpon()
+                                            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).build()
+                                        showTracksMenu = false
+                                    }
+                                )
+                                var n = 0
+                                groups.forEach { g ->
+                                    if (g.type == C.TRACK_TYPE_TEXT) {
+                                        for (i in 0 until g.length) {
+                                            n++
+                                            GlassOptionRow(
+                                                label = label(g.getTrackFormat(i), n - 1, "Subtitle"),
+                                                selected = !textOff && g.isTrackSelected(i),
+                                                onClick = {
+                                                    exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters.buildUpon()
+                                                        .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+                                                        .setOverrideForType(TrackSelectionOverride(g.mediaTrackGroup, i))
+                                                        .build()
+                                                    showTracksMenu = false
+                                                }
+                                            )
                                         }
-                                    )
+                                    }
                                 }
+                                if (n == 0) Text("زیرنویسی در این ویدیو پیدا نشد", color = CinemaMuted,
+                                    style = MaterialTheme.typography.bodySmall)
                             }
                         }
-                        if (textCount == 0) Text("زیرنویسی در این ویدیو نیست", color = CinemaMuted,
-                            style = MaterialTheme.typography.bodySmall)
                     }
                 }
             }
@@ -973,7 +1093,7 @@ private fun PlayerContent(
 
         // ── Compatibility mode: the embed page itself (works like the browser) ──
         if (webMode && safeUrl != null) {
-            CompatWebPlayer(url = safeUrl, onBack = { webMode = false })
+            CompatWebPlayer(url = safeUrl, onBack = { if (interactive) onBack() else webMode = false })
         }
 
         // ── Controls overlay (modern, MX-style layout) ────────────────────
@@ -1051,13 +1171,13 @@ private fun PlayerContent(
                     if (!isLocked) {
                         Row(
                             modifier = Modifier.align(Alignment.Center),
-                            horizontalArrangement = Arrangement.spacedBy(32.dp),
+                            horizontalArrangement = Arrangement.spacedBy(28.dp),
                             verticalAlignment     = Alignment.CenterVertically
                         ) {
                             GlassIconButton(
                                 icon = Icons.Rounded.FastRewind,
                                 contentDescription = "عقب",
-                                visualSize = 52.dp, iconSize = 28.dp,
+                                visualSize = 44.dp, iconSize = 24.dp,
                                 level = GlassLevel.OnImage,
                                 onClick = {
                                     exoPlayer.seekTo((exoPlayer.currentPosition - seekSec * 1000L).coerceAtLeast(0))
@@ -1065,20 +1185,35 @@ private fun PlayerContent(
                                     showControls()
                                 }
                             )
-                            GlassIconButton(
-                                icon = if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                                contentDescription = "پخش یا توقف",
-                                visualSize = 76.dp, iconSize = 44.dp,
-                                level = GlassLevel.Elevated,
-                                onClick = {
-                                    if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
-                                    showControls()
+                            if (state is PlayerState.Buffering) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(64.dp)
+                                        .glassSurface(CircleShape, GlassLevel.Elevated),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(30.dp),
+                                        strokeWidth = 3.dp,
+                                        color = CinemaPrimaryLight
+                                    )
                                 }
-                            )
+                            } else {
+                                GlassIconButton(
+                                    icon = if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                    contentDescription = "پخش یا توقف",
+                                    visualSize = 64.dp, iconSize = 36.dp,
+                                    level = GlassLevel.Elevated,
+                                    onClick = {
+                                        if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
+                                        showControls()
+                                    }
+                                )
+                            }
                             GlassIconButton(
                                 icon = Icons.Rounded.FastForward,
                                 contentDescription = "جلو",
-                                visualSize = 52.dp, iconSize = 28.dp,
+                                visualSize = 44.dp, iconSize = 24.dp,
                                 level = GlassLevel.OnImage,
                                 onClick = {
                                     exoPlayer.seekTo((exoPlayer.currentPosition + seekSec * 1000L).coerceAtMost(duration))
@@ -1188,12 +1323,12 @@ private fun PlayerPill(icon: ImageVector, label: String, onClick: () -> Unit, hi
             .minimumInteractiveComponentSize()
             .pressable(pressedScale = 0.95f, haptic = true, onClick = onClick)
             .glassSurface(CinemaShapes.pill, GlassLevel.OnImage, selected = highlighted)
-            .padding(horizontal = 14.dp, vertical = 8.dp),
+            .padding(horizontal = 12.dp, vertical = 5.dp),
         verticalAlignment     = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp)
+        horizontalArrangement = Arrangement.spacedBy(5.dp)
     ) {
-        Icon(icon, null, tint = CinemaText, modifier = Modifier.size(18.dp))
-        Text(label, color = CinemaText, style = MaterialTheme.typography.labelMedium, maxLines = 1)
+        Icon(icon, null, tint = CinemaText, modifier = Modifier.size(16.dp))
+        Text(label, color = CinemaText, style = MaterialTheme.typography.labelSmall, maxLines = 1)
     }
 }
 

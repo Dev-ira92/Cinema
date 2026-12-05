@@ -359,7 +359,9 @@ fun AnimeDetailScreen(
             playTitle = "${anime.title} قسمت $selectedEpisode" + if (dubEnabled) " (دوبله)" else "",
             onPlay = onPlay,
             onDismiss = { showDownload = false },
-            showTorrent = false
+            showTorrent = true,
+            season = 1,
+            episode = selectedEpisode
         )
     }
 }
