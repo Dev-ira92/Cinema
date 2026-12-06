@@ -85,5 +85,13 @@ dependencies {
     implementation("androidx.media3:media3-ui:1.3.1")
     implementation("androidx.media3:media3-datasource-okhttp:1.3.1")
 
+    // TorrentStream-Android — پخش magnet link درون برنامه (بر پایه libtorrent4j)
+    implementation("com.github.TorrentStream:TorrentStream-Android:2.7.0")
+    // native lib برای هر architecture اندروید
+    implementation("org.libtorrent4j:libtorrent4j-android-arm64:2.1.0-31")
+    implementation("org.libtorrent4j:libtorrent4j-android-arm:2.1.0-31")
+    implementation("org.libtorrent4j:libtorrent4j-android-x86:2.1.0-31")
+    implementation("org.libtorrent4j:libtorrent4j-android-x86_64:2.1.0-31")
+
     debugImplementation("androidx.compose.ui:ui-tooling")
 }
