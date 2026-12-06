@@ -1,97 +1,679 @@
-plugins {
-    alias(libs.plugins.android.application)
-    alias(libs.plugins.kotlin.android)
-}
+package com.cinema.ui.screens
 
-android {
-    namespace  = "com.cinema"
-    compileSdk = 35
+import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Translate
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDirection
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import coil.compose.AsyncImage
+import com.cinema.data.AppPrefs
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.widget.Toast
+import com.cinema.data.api.Server2
+import com.cinema.data.api.TorrentApi
+import com.cinema.data.api.TorrentOption
+import com.cinema.ui.components.GlassBottomSheet
+import com.cinema.ui.components.GlassLoading
+import com.cinema.data.api.tmdbImage
+import com.cinema.data.api.toMediaItemAs
+import com.cinema.data.model.MediaIds
+import com.cinema.data.model.MediaItem
+import com.cinema.ui.components.CinemaBackdrop
+import com.cinema.ui.components.GlassButton
+import com.cinema.ui.components.GlassButtonStyle
+import com.cinema.ui.components.GlassChip
+import com.cinema.ui.components.GlassErrorPanel
+import com.cinema.ui.components.GlassIconButton
+import com.cinema.ui.components.GlassLevel
+import com.cinema.ui.components.GlassPanel
+import com.cinema.ui.components.GlassPersonCard
+import com.cinema.ui.components.GlassRatingBadge
+import com.cinema.ui.components.GlassSectionHeader
+import com.cinema.ui.components.GlassStepper
+import com.cinema.ui.components.MediaRail
+import com.cinema.ui.components.PosterCard
+import com.cinema.ui.components.TextSkeleton
+import com.cinema.ui.components.glassSurface
+import com.cinema.ui.components.localizedGenre
+import com.cinema.ui.components.pressable
+import com.cinema.ui.components.shimmer
+import com.cinema.ui.theme.CinemaBackground
+import com.cinema.ui.theme.CinemaCard
+import com.cinema.ui.theme.CinemaDimens
+import com.cinema.ui.theme.CinemaGold
+import com.cinema.ui.theme.CinemaHint
+import com.cinema.ui.theme.CinemaMuted
+import com.cinema.ui.theme.CinemaPrimaryLight
+import com.cinema.ui.theme.CinemaRed
+import com.cinema.ui.theme.CinemaSecondary
+import com.cinema.ui.theme.CinemaShapes
+import com.cinema.ui.theme.CinemaText
+import com.cinema.ui.theme.CinemaWarning
+import com.cinema.viewmodel.DetailViewModel
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import org.json.JSONObject
+import java.util.Locale
 
-    defaultConfig {
-        applicationId = "com.cinema"
-        minSdk        = 24
-        targetSdk     = 35
-        versionCode   = 1
-        versionName   = "1.0"
+private data class DetailPersonChip(
+    val id      : Int,
+    val name    : String,
+    val subtitle: String,
+    val photoUrl: String?
+)
 
-        val tmdbKey = (providers.gradleProperty("TMDB_API_KEY").orNull
-            ?: System.getenv("TMDB_API_KEY")
-            ?: "b8682ea087c2699ba1eb9caab08d9077")
-        buildConfigField("String", "TMDB_DEFAULT_KEY", "\"$tmdbKey\"")
+private val http = OkHttpClient()
+
+private suspend fun fetchImdbId(tmdbId: String, isTv: Boolean, key: String): String? =
+    withContext(Dispatchers.IO) {
+        runCatching {
+            val kind   = if (isTv) "tv" else "movie"
+            val bearer = key.startsWith("eyJ")
+            val base   = "https://api.themoviedb.org/3/$kind/$tmdbId/external_ids"
+            val builder = Request.Builder().url(if (bearer) base else "$base?api_key=$key")
+            if (bearer) builder.header("Authorization", "Bearer $key")
+            http.newCall(builder.build()).execute().use { resp ->
+                if (!resp.isSuccessful) null
+                else MediaIds.imdbOrNull(JSONObject(resp.body?.string().orEmpty()).optString("imdb_id"))
+            }
+        }.getOrNull()
     }
 
-    buildTypes {
-        release {
-            isMinifyEnabled   = true
-            isShrinkResources = true
-            proguardFiles(
-                getDefaultProguardFile("proguard-android-optimize.txt"),
-                "proguard-rules.pro"
-            )
+@Composable
+fun DetailScreen(
+    item          : MediaItem,
+    onBack        : () -> Unit,
+    onPlay        : (url: String, title: String) -> Unit,
+    onPersonClick : (id: Int, name: String) -> Unit,
+    onMediaClick  : (MediaItem) -> Unit = {},
+    vm            : DetailViewModel = viewModel()
+) {
+    val context = LocalContext.current
+    val state   by vm.state.collectAsStateWithLifecycle()
+
+    // The TMDB key is a fixed project key: it is never editable and never shown.
+    val apiKey = remember { AppPrefs.tmdbKey(context) }
+
+    var imdbId     by remember(item) { mutableStateOf(MediaIds.imdbOrNull(item.imdbId)) }
+    var lookupDone by remember(item) { mutableStateOf(false) }
+    var plotExpanded by rememberSaveable { mutableStateOf(false) }
+    var plotOverflow by remember { mutableStateOf(false) }
+
+    var showDownload by remember { mutableStateOf(false) }
+
+    val details = state.details
+
+    LaunchedEffect(item.tmdbId, item.imdbId, item.isTv, apiKey) {
+        vm.language = AppPrefs.contentLang(context)
+        vm.load(item.tmdbId, item.imdbId, item.isTv, apiKey)
+    }
+
+    LaunchedEffect(item, apiKey) {
+        if (imdbId == null) {
+            lookupDone = false
+            val tmdb = MediaIds.tmdbOrNull(item.tmdbId)
+            if (tmdb != null && apiKey.isNotBlank()) {
+                imdbId = fetchImdbId(tmdb, item.isTv, apiKey)
+            }
+            lookupDone = true
         }
     }
 
-    buildFeatures {
-        compose     = true
-        buildConfig = true
+    // Recommendations: TMDB "recommendations", topped up with "similar" when there are few.
+    var recs by remember(item) { mutableStateOf<List<MediaItem>>(emptyList()) }
+    val detailsId = details?.id
+    LaunchedEffect(detailsId) {
+        val id = detailsId ?: return@LaunchedEffect
+        val type = if (item.isTv) "tv" else "movie"
+        val lang = AppPrefs.contentLang(context)
+        recs = runCatching {
+            val api = com.cinema.data.api.TmdbApi.service
+            val first = api.recommendations(type, id, lang, 1).results.orEmpty()
+            val all = if (first.size >= 12) first else first + api.similar(type, id, lang, 1).results.orEmpty()
+            all.distinctBy { it.id }
+                .mapNotNull { it.toMediaItemAs(item.isTv) }
+                .filter { it.posterUrl != null && it.tmdbId != item.tmdbId }
+                .take(20)
+        }.getOrDefault(emptyList())
     }
 
-    composeOptions {
-        kotlinCompilerExtensionVersion = "1.5.14"
+    // Season / episode state for TV shows
+    var selectedSeason  by rememberSaveable { mutableStateOf(1) }
+    var selectedEpisode by rememberSaveable { mutableStateOf(1) }
+
+    // Load episode list whenever the season changes (TV only)
+    LaunchedEffect(item.isTv, selectedSeason, state.details) {
+        if (item.isTv && state.details != null) vm.loadSeason(selectedSeason)
     }
 
-    compileOptions {
-        sourceCompatibility = JavaVersion.VERSION_17
-        targetCompatibility = JavaVersion.VERSION_17
+    // Real season / episode counts from TMDB (specials = season 0 are skipped).
+    val seasonInfos = details?.seasons.orEmpty()
+        .filter { (it.seasonNumber ?: 0) > 0 && (it.episodeCount ?: 0) > 0 }
+        .sortedBy { it.seasonNumber }
+    val maxSeasons = seasonInfos.lastOrNull()?.seasonNumber
+        ?: details?.numberOfSeasons?.takeIf { it > 0 } ?: 1
+    val maxEpisodes = seasonInfos.firstOrNull { it.seasonNumber == selectedSeason }?.episodeCount
+        ?: state.episodes.size.takeIf { it > 0 }
+        ?: 24   // only when TMDB gave no counts at all
+    val currentEpisode = state.episodes.firstOrNull { it.episodeNumber == selectedEpisode }
+    val todayText = remember { java.text.SimpleDateFormat("yyyy-MM-dd", Locale.US).format(java.util.Date()) }
+    val notAired = item.isTv &&
+        currentEpisode?.airDate?.takeIf { it.isNotBlank() }?.let { it > todayText } == true
+
+    // Keep the selected episode visible in the quick-pick row.
+    val episodeChips = rememberLazyListState()
+    LaunchedEffect(selectedSeason, selectedEpisode) {
+        episodeChips.animateScrollToItem((selectedEpisode - 1).coerceAtLeast(0))
     }
 
-    kotlinOptions { jvmTarget = "17" }
+    // Build the player URL — TV needs season+episode in path
+    // Play source chosen by the user: 0 = server 1, 1 = server 2, 2 = torrent
+    var source by rememberSaveable { mutableStateOf(AppPrefs.playSource(context)) }
+    var sheetTab by remember { mutableStateOf(0) }
+    val watchUrl2 = remember(item.tmdbId, item.isTv, selectedSeason, selectedEpisode) {
+        if (item.isTv) Server2.tvUrl2(item.tmdbId, selectedSeason, selectedEpisode)
+        else Server2.movieUrl2(item.tmdbId)
+    }
+    val watchUrl = remember(item.tmdbId, item.isTv, selectedSeason, selectedEpisode) {
+        if (item.isTv)
+            Server2.tvUrl(item.tmdbId, selectedSeason, selectedEpisode)
+        else
+            Server2.movieUrl(item.tmdbId)
+    }
 
-    packaging {
-        resources { excludes += "/META-INF/{AL2.0,LGPL2.1}" }
+    val directors = remember(details) {
+        if (item.isTv) {
+            details?.createdBy.orEmpty().mapNotNull { c ->
+                c.id?.let { DetailPersonChip(it, c.name.orEmpty(), "سازنده", tmdbImage(c.profilePath, "w185")) }
+            }
+        } else {
+            details?.credits?.crew.orEmpty()
+                .filter { it.job == "Director" }
+                .distinctBy { it.id }
+                .mapNotNull { c ->
+                    c.id?.let { DetailPersonChip(it, c.name.orEmpty(), "کارگردان", tmdbImage(c.profilePath, "w185")) }
+                }
+        }
+    }
+
+    val cast = remember(details) {
+        details?.credits?.cast.orEmpty().take(15).mapNotNull { c ->
+            c.id?.let { DetailPersonChip(it, c.name.orEmpty(), c.character.orEmpty(), tmdbImage(c.profilePath, "w185")) }
+        }
+    }
+
+    val year = item.year.ifBlank {
+        (details?.releaseDate ?: details?.firstAirDate).orEmpty().take(4)
+    }
+    val rating = details?.voteAverage?.takeIf { it > 0 }
+        ?.let { String.format(Locale.US, "%.1f", it) }
+        ?: item.rating.ifBlank { null }
+    val runtime = (details?.runtime ?: details?.episodeRunTime?.firstOrNull())
+        ?.takeIf { it > 0 }?.let { "$it دقیقه" }
+    val seasons = if (item.isTv) details?.numberOfSeasons?.takeIf { it > 0 }?.let { "$it فصل" } else null
+    val genres  = details?.genres.orEmpty().mapNotNull { it.name }
+        .ifEmpty { item.genre.split(",").map { it.trim() }.filter { it.isNotBlank() } }
+    val isAnime = genres.any { it.equals("Animation", ignoreCase = true) || it.equals("Anime", ignoreCase = true) }
+
+    val heroHeight = (LocalConfiguration.current.screenHeightDp * 0.52f).coerceIn(300f, 480f).dp
+    val heroUrl = remember(item.posterUrl) { item.posterUrl?.replace("/w342/", "/w780/") }
+
+    CinemaBackdrop(Modifier.fillMaxSize()) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState()),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+
+            // ── Hero ─────────────────────────────────────────────────────────
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(heroHeight)
+                    .background(CinemaCard)
+            ) {
+                if (heroUrl != null) {
+                    AsyncImage(
+                        model              = heroUrl,
+                        contentDescription = null,
+                        contentScale       = ContentScale.Crop,
+                        alignment          = Alignment.TopCenter,
+                        modifier           = Modifier.fillMaxSize()
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.verticalGradient(
+                                0.0f to Color(0x88000000),
+                                0.30f to Color.Transparent,
+                                0.62f to CinemaBackground.copy(alpha = 0.70f),
+                                1.0f to CinemaBackground
+                            )
+                        )
+                )
+
+                GlassIconButton(
+                    icon = Icons.AutoMirrored.Rounded.ArrowBack,
+                    contentDescription = "بازگشت",
+                    onClick = onBack,
+                    level = GlassLevel.OnImage,
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .statusBarsPadding()
+                        .padding(8.dp)
+                )
+
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        text  = if (item.isTv) "سریال" else "فیلم",
+                        color = CinemaSecondary,
+                        style = MaterialTheme.typography.labelLarge
+                    )
+                    Text(
+                        text     = item.title,
+                        color    = CinemaText,
+                        style    = MaterialTheme.typography.headlineMedium.copy(textDirection = TextDirection.Content),
+                        maxLines = 3,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Row(
+                        modifier              = Modifier.horizontalScroll(rememberScrollState()),
+                        verticalAlignment     = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        rating?.let { GlassRatingBadge(it) }
+                        year.ifBlank { null }?.let { InfoPill(it, onImage = true) }
+                        runtime?.let { InfoPill(it, onImage = true) }
+                        seasons?.let { InfoPill(it, onImage = true) }
+                    }
+                }
+            }
+
+            // ── Body ─────────────────────────────────────────────────────────
+            Column(
+                modifier = Modifier
+                    .widthIn(max = CinemaDimens.contentMaxWidth)
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp)
+                    .navigationBarsPadding(),
+                verticalArrangement = Arrangement.spacedBy(20.dp)
+            ) {
+                val chosenUrl = when (source) { 0 -> watchUrl; 1 -> watchUrl2; else -> "torrent" }
+                val ready     = chosenUrl != null && !notAired
+                val preparing = source == 0 && watchUrl == null && !lookupDone
+
+                // Season / episode selector (TV only)
+                if (item.isTv && details != null) {
+                    GlassPanel(contentPadding = androidx.compose.foundation.layout.PaddingValues(vertical = 14.dp, horizontal = 12.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceEvenly
+                        ) {
+                            GlassStepper(
+                                label = "فصل",
+                                valueText = "$selectedSeason",
+                                onDecrement = { if (selectedSeason > 1) { selectedSeason--; selectedEpisode = 1 } },
+                                onIncrement = { if (selectedSeason < maxSeasons) { selectedSeason++; selectedEpisode = 1 } },
+                                canDecrement = selectedSeason > 1,
+                                canIncrement = selectedSeason < maxSeasons
+                            )
+                            GlassStepper(
+                                label = "قسمت",
+                                valueText = "$selectedEpisode",
+                                onDecrement = { if (selectedEpisode > 1) selectedEpisode-- },
+                                onIncrement = { if (selectedEpisode < maxEpisodes) selectedEpisode++ },
+                                canDecrement = selectedEpisode > 1,
+                                canIncrement = selectedEpisode < maxEpisodes
+                            )
+                        }
+                        val episodeName = currentEpisode?.name?.takeIf { it.isNotBlank() }
+                        if (state.episodesLoading) {
+                            Spacer(Modifier.height(10.dp))
+                            Box(
+                                Modifier
+                                    .fillMaxWidth(0.5f)
+                                    .height(12.dp)
+                                    .align(Alignment.CenterHorizontally)
+                                    .shimmer(CinemaShapes.pill)
+                            )
+                        } else if (episodeName != null) {
+                            Spacer(Modifier.height(8.dp))
+                            Text(
+                                text = episodeName,
+                                color = CinemaSecondary,
+                                style = MaterialTheme.typography.labelLarge.copy(textDirection = TextDirection.Content),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                        if (notAired) {
+                            Spacer(Modifier.height(6.dp))
+                            Text(
+                                "این قسمت هنوز پخش نشده است (${currentEpisode?.airDate}).",
+                                color = CinemaWarning,
+                                style = MaterialTheme.typography.bodySmall,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                        Spacer(Modifier.height(10.dp))
+                        LazyRow(
+                            state = episodeChips,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            items(maxEpisodes, key = { it }) { index ->
+                                val ep = index + 1
+                                GlassChip(label = "$ep", selected = ep == selectedEpisode, onClick = { selectedEpisode = ep })
+                            }
+                        }
+                    }
+                }
+
+                // Source picker + watch button
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("منبع پخش", color = CinemaMuted, style = MaterialTheme.typography.labelLarge,
+                            modifier = Modifier.padding(end = 4.dp))
+                        val sourceLabels = listOf("سرور ۱", "سرور ۲", if (isAnime) "انیمه" else "تورنت")
+                        sourceLabels.forEachIndexed { i, label ->
+                            GlassChip(label, source == i, { source = i; AppPrefs.setPlaySource(context, i) })
+                        }
+                    }
+                    GlassButton(
+                        text = when {
+                            preparing   -> "در حال آماده‌سازی…"
+                            notAired    -> "هنوز پخش نشده"
+                            !ready      -> "در دسترس نیست"
+                            source == 2 -> if (isAnime) "دانلود / پخش انیمه" else "دانلود / پخش تورنت"
+                            item.isTv   -> "تماشا · فصل $selectedSeason قسمت $selectedEpisode"
+                            else        -> "تماشای فیلم"
+                        },
+                        onClick = {
+                            if (source == 2) {
+                                // تورنت → DownloadSheet با tab مناسب
+                                sheetTab = if (isAnime) 4 else 3
+                                showDownload = true
+                            } else {
+                                chosenUrl?.let { url ->
+                                    val epTitle = if (item.isTv)
+                                        "${item.title} S${selectedSeason}E${selectedEpisode}"
+                                    else item.title
+                                    onPlay(url, epTitle)
+                                }
+                            }
+                        },
+                        icon = when {
+                            source == 2 -> Icons.Rounded.Download
+                            ready       -> Icons.Rounded.PlayArrow
+                            else        -> null
+                        },
+                        enabled = ready,
+                        loading = preparing,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    if (source == 1) {
+                        Text(
+                            "سرور ۲ یک کپچا (چرخاندن تصویر) دارد؛ آن را یک بار حل کنید تا فیلم پخش شود.",
+                            color = CinemaHint, style = MaterialTheme.typography.bodySmall,
+                            textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                    if (source == 0 && watchUrl == null && lookupDone) {
+                        Text(
+                            "پلیر این عنوان پیدا نشد.",
+                            color = CinemaHint,
+                            style = MaterialTheme.typography.bodySmall,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                }
+
+                if (genres.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        genres.forEach { InfoPill(localizedGenre(it)) }
+                    }
+                }
+
+                when {
+                    state.loading -> GlassPanel { TextSkeleton(lines = 4) }
+
+                    state.error != null -> GlassErrorPanel(
+                        message = state.error.orEmpty(),
+                        title   = "اطلاعات بارگذاری نشد",
+                        onRetry = { vm.retry(item.tmdbId, item.imdbId, item.isTv, apiKey) }
+                    )
+
+                    details != null -> {
+                        details.tagline?.takeIf { it.isNotBlank() }?.let {
+                            Text(
+                                "\u201c$it\u201d",
+                                color = CinemaGold,
+                                style = MaterialTheme.typography.bodyLarge.copy(textDirection = TextDirection.Content),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+
+                        val overview = state.overview
+                        if (overview != null) {
+                            val showPersian = state.showTranslation && state.translation != null
+                            val shown       = if (showPersian) state.translation.orEmpty() else overview
+                            val rtl         = showPersian || !state.overviewIsEnglish
+
+                            GlassPanel {
+                                GlassSectionHeader("خلاصه داستان")
+                                Spacer(Modifier.height(10.dp))
+                                Text(
+                                    text      = shown,
+                                    color     = CinemaMuted,
+                                    style     = MaterialTheme.typography.bodyMedium.copy(
+                                        textDirection = if (rtl) TextDirection.Content else TextDirection.Ltr
+                                    ),
+                                    textAlign = TextAlign.Start,
+                                    maxLines  = if (plotExpanded) Int.MAX_VALUE else 5,
+                                    overflow  = TextOverflow.Ellipsis,
+                                    onTextLayout = { if (!plotExpanded) plotOverflow = it.hasVisualOverflow },
+                                    modifier  = Modifier.fillMaxWidth()
+                                )
+                                if (plotOverflow || plotExpanded) {
+                                    Row(
+                                        modifier = Modifier
+                                            .minimumInteractiveComponentSize()
+                                            .pressable(role = Role.Button, pressedScale = 0.96f) { plotExpanded = !plotExpanded },
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Text(
+                                            if (plotExpanded) "نمایش کمتر" else "ادامه مطلب",
+                                            color = CinemaPrimaryLight,
+                                            style = MaterialTheme.typography.labelLarge
+                                        )
+                                        Icon(
+                                            if (plotExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                                            contentDescription = null,
+                                            tint = CinemaPrimaryLight,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
+                                }
+
+                                if (state.overviewIsEnglish) {
+                                    Spacer(Modifier.height(8.dp))
+                                    GlassButton(
+                                        text = when {
+                                            state.translating         -> "در حال ترجمه…"
+                                            showPersian               -> "نمایش متن اصلی"
+                                            state.translation != null -> "نمایش ترجمه فارسی"
+                                            else                      -> "ترجمه به فارسی"
+                                        },
+                                        onClick = vm::toggleTranslation,
+                                        icon = Icons.Rounded.Translate,
+                                        style = GlassButtonStyle.Glass,
+                                        enabled = !state.translating,
+                                        loading = state.translating,
+                                        height = 46.dp,
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                }
+                                state.translateError?.let {
+                                    Spacer(Modifier.height(6.dp))
+                                    Text("ترجمه انجام نشد. بعداً دوباره تلاش کنید.", color = CinemaRed, style = MaterialTheme.typography.bodySmall)
+                                }
+                            }
+                        }
+
+                        PeopleSection(
+                            title   = if (item.isTv) "سازندگان" else "کارگردان",
+                            people  = directors,
+                            onClick = onPersonClick
+                        )
+                        PeopleSection(title = "بازیگران", people = cast, onClick = onPersonClick)
+
+                        if (recs.isNotEmpty()) {
+                            // The body column already has 16dp side padding: pull the rail out to the screen edges.
+                            MediaRail(
+                                title = if (item.isTv) "سریال‌های مشابه" else "فیلم‌های پیشنهادی",
+                                items = recs, loading = false, failed = false, onRetry = {},
+                                modifier = Modifier.layout { measurable, constraints ->
+                                    val extra = 16.dp.roundToPx() * 2
+                                    val p = measurable.measure(constraints.copy(maxWidth = constraints.maxWidth + extra, minWidth = constraints.maxWidth + extra))
+                                    layout(constraints.maxWidth, p.height) { p.place(-extra / 2, 0) }
+                                }
+                            ) { rec -> PosterCard(rec, onMediaClick) }
+                        }
+                    }
+                }
+
+                Spacer(Modifier.height(16.dp))
+            }
+        }
+    }
+    if (showDownload) {
+        DownloadSheet(
+            title = item.title,
+            year = item.year,
+            isTv = item.isTv,
+            isAnime = isAnime,
+            imdbId = imdbId,
+            lookupDone = lookupDone,
+            watchUrl = watchUrl,
+            watchUrl2 = watchUrl2,
+            playTitle = if (item.isTv) "${item.title} S${selectedSeason}E${selectedEpisode}" else item.title,
+            onPlay = onPlay,
+            onDismiss = { showDownload = false },
+            initialTab = sheetTab,
+            season = if (item.isTv) selectedSeason else null,
+            episode = if (item.isTv) selectedEpisode else null
+        )
     }
 }
 
-dependencies {
-    implementation(libs.androidx.core.ktx)
-    implementation(libs.androidx.lifecycle.runtime)
-    implementation(libs.androidx.lifecycle.runtime.compose)
-    implementation(libs.androidx.lifecycle.viewmodel)
-    implementation(libs.androidx.lifecycle.viewmodel.compose)
-    implementation(libs.androidx.activity.compose)
-    implementation(libs.androidx.webkit)
+@Composable
+private fun InfoPill(text: String, onImage: Boolean = false) {
+    Text(
+        text  = text,
+        color = if (onImage) CinemaText else CinemaMuted,
+        style = MaterialTheme.typography.labelMedium,
+        maxLines = 1,
+        modifier = Modifier
+            .glassSurface(CinemaShapes.pill, if (onImage) GlassLevel.OnImage else GlassLevel.Subtle)
+            .padding(horizontal = 12.dp, vertical = 5.dp)
+    )
+}
 
-    implementation(platform(libs.compose.bom))
-    implementation(libs.compose.ui)
-    implementation(libs.compose.ui.graphics)
-    implementation(libs.compose.ui.tooling.preview)
-    implementation(libs.compose.material3)
-    implementation(libs.compose.material.icons.extended)
-
-    implementation(libs.navigation.compose)
-
-    implementation(libs.retrofit)
-    implementation(libs.retrofit.gson)
-    implementation(libs.okhttp)
-    implementation(libs.gson)
-
-    implementation(libs.coroutines.android)
-    implementation(libs.coil.compose)
-
-    // Media3 ExoPlayer — پخش مستقیم HLS/MP4
-    implementation("androidx.media3:media3-exoplayer:1.3.1")
-    implementation("androidx.media3:media3-exoplayer-hls:1.3.1")
-    implementation("androidx.media3:media3-exoplayer-dash:1.3.1")
-    implementation("androidx.media3:media3-ui:1.3.1")
-    implementation("androidx.media3:media3-datasource-okhttp:1.3.1")
-
-    // TorrentStream-Android — پخش magnet link درون برنامه (بر پایه libtorrent4j)
-    implementation("com.github.TorrentStream:TorrentStream-Android:2.7.0")
-    // native lib برای هر architecture اندروید
-    implementation("org.libtorrent4j:libtorrent4j-android-arm64:2.1.0-31")
-    implementation("org.libtorrent4j:libtorrent4j-android-arm:2.1.0-31")
-    implementation("org.libtorrent4j:libtorrent4j-android-x86:2.1.0-31")
-    implementation("org.libtorrent4j:libtorrent4j-android-x86_64:2.1.0-31")
-
-    debugImplementation("androidx.compose.ui:ui-tooling")
+@Composable
+private fun PeopleSection(
+    title  : String,
+    people : List<DetailPersonChip>,
+    onClick: (id: Int, name: String) -> Unit
+) {
+    if (people.isEmpty()) return
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        GlassSectionHeader(title)
+        // No item key: the same person can appear twice in a credit list.
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            items(people) { person ->
+                GlassPersonCard(
+                    name     = person.name,
+                    subtitle = person.subtitle,
+                    photoUrl = person.photoUrl,
+                    onClick  = { onClick(person.id, person.name) }
+                )
+            }
+        }
+    }
 }
