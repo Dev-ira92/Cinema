@@ -12,6 +12,8 @@ dependencyResolutionManagement {
     repositories {
         google()
         mavenCentral()
+        // TorrentStream-Android از jitpack سرو میشه
+        maven { url = uri("https://jitpack.io") }
     }
 }
 
