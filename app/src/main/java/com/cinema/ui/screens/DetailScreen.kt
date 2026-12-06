@@ -268,6 +268,7 @@ fun DetailScreen(
     val seasons = if (item.isTv) details?.numberOfSeasons?.takeIf { it > 0 }?.let { "$it فصل" } else null
     val genres  = details?.genres.orEmpty().mapNotNull { it.name }
         .ifEmpty { item.genre.split(",").map { it.trim() }.filter { it.isNotBlank() } }
+    val isAnime = genres.any { it.equals("Animation", ignoreCase = true) || it.equals("Anime", ignoreCase = true) }
 
     val heroHeight = (LocalConfiguration.current.screenHeightDp * 0.52f).coerceIn(300f, 480f).dp
     val heroUrl = remember(item.posterUrl) { item.posterUrl?.replace("/w342/", "/w780/") }
@@ -444,22 +445,24 @@ fun DetailScreen(
                     ) {
                         Text("منبع پخش", color = CinemaMuted, style = MaterialTheme.typography.labelLarge,
                             modifier = Modifier.padding(end = 4.dp))
-                        listOf("سرور ۱", "سرور ۲", "تورنت").forEachIndexed { i, label ->
+                        val sourceLabels = listOf("سرور ۱", "سرور ۲", if (isAnime) "انیمه" else "تورنت")
+                        sourceLabels.forEachIndexed { i, label ->
                             GlassChip(label, source == i, { source = i; AppPrefs.setPlaySource(context, i) })
                         }
                     }
                     GlassButton(
                         text = when {
-                            preparing -> "در حال آماده‌سازی…"
-                            notAired  -> "هنوز پخش نشده"
-                            !ready    -> "در دسترس نیست"
-                            source == 2 -> "پخش از تورنت"
-                            item.isTv -> "تماشا · فصل $selectedSeason قسمت $selectedEpisode"
-                            else      -> "تماشای فیلم"
+                            preparing   -> "در حال آماده‌سازی…"
+                            notAired    -> "هنوز پخش نشده"
+                            !ready      -> "در دسترس نیست"
+                            source == 2 -> if (isAnime) "دانلود / پخش انیمه" else "دانلود / پخش تورنت"
+                            item.isTv   -> "تماشا · فصل $selectedSeason قسمت $selectedEpisode"
+                            else        -> "تماشای فیلم"
                         },
                         onClick = {
                             if (source == 2) {
-                                sheetTab = 2
+                                // تورنت → DownloadSheet با tab مناسب
+                                sheetTab = if (isAnime) 4 else 3
                                 showDownload = true
                             } else {
                                 chosenUrl?.let { url ->
@@ -470,7 +473,11 @@ fun DetailScreen(
                                 }
                             }
                         },
-                        icon = if (ready) Icons.Rounded.PlayArrow else null,
+                        icon = when {
+                            source == 2 -> Icons.Rounded.Download
+                            ready       -> Icons.Rounded.PlayArrow
+                            else        -> null
+                        },
                         enabled = ready,
                         loading = preparing,
                         modifier = Modifier.fillMaxWidth()
@@ -492,15 +499,6 @@ fun DetailScreen(
                         )
                     }
                 }
-
-                GlassButton(
-                    text = "لینک دانلود",
-                    icon = Icons.Rounded.Download,
-                    style = GlassButtonStyle.Glass,
-                    height = 50.dp,
-                    onClick = { sheetTab = 0; showDownload = true },
-                    modifier = Modifier.fillMaxWidth()
-                )
 
                 if (genres.isNotEmpty()) {
                     Row(
@@ -629,9 +627,11 @@ fun DetailScreen(
             title = item.title,
             year = item.year,
             isTv = item.isTv,
+            isAnime = isAnime,
             imdbId = imdbId,
             lookupDone = lookupDone,
             watchUrl = watchUrl,
+            watchUrl2 = watchUrl2,
             playTitle = if (item.isTv) "${item.title} S${selectedSeason}E${selectedEpisode}" else item.title,
             onPlay = onPlay,
             onDismiss = { showDownload = false },
