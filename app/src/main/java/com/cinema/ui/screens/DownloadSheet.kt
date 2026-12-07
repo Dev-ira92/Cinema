@@ -497,7 +497,7 @@ private fun Server2Tab(ctx: Context, watchUrl2: String, title: String, onPlay: (
             icon = Icons.Rounded.Download,
             modifier = Modifier.fillMaxWidth(),
             onClick = {
-                val ok = enqueueFileDownload(ctx, url, title, "https://${Server2.HOST2}")
+                val ok = enqueueFileDownload(ctx, url, title, "https://${Server2.HOST}")
                 toast(ctx, if (ok) "دانلود شروع شد (پیشرفت در اعلان)" else "دانلود شروع نشد")
             }
         )
