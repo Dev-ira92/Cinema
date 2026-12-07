@@ -42,9 +42,9 @@ data class EmbedServer(
     fun animeUrl(anilistId: String, episode: Int, dub: Boolean): String? {
         val id = anilistId.filter { it.isDigit() }.ifBlank { return null }
         return when (this.id) {
-            "s1" -> "https://player.cinezo.live/embed/anime/$id/$episode" + (if (dub) "?dub=true" else "?dub=false")
+            "s1" -> "https://player.cinezo.live/embed/anime/$id/$episode" +
+                (if (dub) "?dub=true" else "?dub=false")
             "s2" -> "https://vidsrc.to/embed/anime/$id/$episode"
-            "s7" -> "https://vidsrc.win/anime/$id/$episode"
             else -> null
         }
     }
@@ -62,11 +62,11 @@ data class EmbedServer(
 }
 
 data class SubtitleParams(
-    val lang      : String = "fa",
-    val fontSize  : Int    = 20,
-    val color     : String = "ffffff",
-    val opacity   : Float  = 0.85f,
-    val font      : String = "Vazirmatn",
+    val lang     : String = "fa",
+    val fontSize : Int    = 20,
+    val color    : String = "ffffff",
+    val opacity  : Float  = 0.85f,
+    val font     : String = "Vazirmatn",
 ) {
     fun toQuery(serverId: String): String {
         if (serverId != "s1") return if (lang.isNotBlank()) "?lang=$lang" else ""
@@ -98,17 +98,26 @@ object EmbedServers {
 
     val DEFAULT get() = ALL[0]
 
+    private val EMBED_HOSTS = ALL.map { it.host }.toSet() + setOf("proxy.yenime.net")
+
     fun isAllowedUrl(url: String): Boolean {
         val host = Uri.parse(url).host ?: return false
-        return ALL.any { it.host == host }
-            || host == "proxy.yenime.net"
-            || host.endsWith(".cloudflare.com")
+        return host in EMBED_HOSTS || host.endsWith(".cloudflare.com")
     }
 
     fun isMainHost(host: String): Boolean = ALL.any { it.host == host }
+
+    /** True if the URL loads an interactive embed page (not a raw stream). */
+    fun isInteractive(url: String): Boolean {
+        val host = Uri.parse(url).host ?: return false
+        return host in EMBED_HOSTS
+    }
 }
 
 object Server2 {
-    val HOST get() = EmbedServers.DEFAULT.host
-    fun isAllowedUrl(url: String) = EmbedServers.isAllowedUrl(url)
+    val HOST  get() = EmbedServers.DEFAULT.host
+    val HOST2 get() = EmbedServers.ALL.getOrNull(1)?.host ?: HOST
+
+    fun isAllowedUrl(url: String)    = EmbedServers.isAllowedUrl(url)
+    fun isInteractive(url: String)   = EmbedServers.isInteractive(url)
 }
