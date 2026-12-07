@@ -211,8 +211,7 @@ private fun formatTime(ms: Long): String {
 
 // ── JS Bridge ─────────────────────────────────────────────────────────────────
 
-private val SUB_URL_REGEX = Regex("\\.(vtt|srt|ass|ssa)(\\?|#|$)", RegexOption.IGNORE_CASE)
-
+internal val SUB_URL_REGEX = Regex("\\.(vtt|srt|ass|ssa)(\\?|#|$)", RegexOption.IGNORE_CASE)
 private fun langKey(code: String?): String {
     val c = code.orEmpty().lowercase()
     return if (c.startsWith("per") || c.startsWith("fas")) "fa" else c.take(2)
