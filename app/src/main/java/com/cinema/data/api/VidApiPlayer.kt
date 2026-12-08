@@ -2,122 +2,96 @@ package com.cinema.data.api
 
 import android.net.Uri
 
-data class EmbedServer(
-    val id    : String,
-    val label : String,
-    val host  : String,
-) {
-    fun movieUrl(tmdbId: String, sub: SubtitleParams): String? {
-        val id = tmdbId.filter { it.isDigit() }.ifBlank { return null }
-        return when (this.id) {
-            "s1" -> "https://player.cinezo.live/embed/movie/$id" + sub.toQuery("s1")
-            "s2" -> "https://vidsrc.to/embed/movie/$id"
-            "s3" -> "https://vidsrc.cc/embed/movie/$id"
-            "s4" -> "https://vidsrc.me/embed/movie/$id"
-            "s5" -> "https://embed.su/embed/movie/$id"
-            "s6" -> "https://2embed.cc/embed/movie/$id"
-            "s7" -> "https://vidsrc.win/movie/$id"
-            "s8" -> "https://vidlink.pro/movie/$id"
-            "s9" -> "https://multiembed.mov/movie/$id"
-            else -> null
-        }
-    }
+/** One embeddable player site. [auto] = the link can be extracted silently (only server 1). */
+data class EmbedServer(val id: String, val label: String, val host: String, val auto: Boolean)
 
-    fun tvUrl(tmdbId: String, season: Int, episode: Int, sub: SubtitleParams): String? {
-        val id = tmdbId.filter { it.isDigit() }.ifBlank { return null }
-        return when (this.id) {
-            "s1" -> "https://player.cinezo.live/embed/tv/$id/$season/$episode" + sub.toQuery("s1")
-            "s2" -> "https://vidsrc.to/embed/tv/$id/$season/$episode"
-            "s3" -> "https://vidsrc.cc/embed/tv/$id/$season/$episode"
-            "s4" -> "https://vidsrc.me/embed/tv/$id/$season/$episode"
-            "s5" -> "https://embed.su/embed/tv/$id/$season/$episode"
-            "s6" -> "https://2embed.cc/embed/tv/$id/$season/$episode"
-            "s7" -> "https://vidsrc.win/tv/$id/$season/$episode"
-            "s8" -> "https://vidlink.pro/tv/$id/$season/$episode"
-            "s9" -> "https://multiembed.mov/tv/$id/$season/$episode"
-            else -> null
-        }
-    }
+/**
+ * Play servers. Server 1 (Cinezo) is played by the in-app player after the video link is extracted.
+ * All other servers are opened as a visible page (some show a captcha you solve by hand).
+ * Which of them have a given title depends on the server itself.
+ */
+object Server2 {
 
-    fun animeUrl(anilistId: String, episode: Int, dub: Boolean): String? {
-        val id = anilistId.filter { it.isDigit() }.ifBlank { return null }
-        return when (this.id) {
-            "s1" -> "https://player.cinezo.live/embed/anime/$id/$episode" +
-                (if (dub) "?dub=true" else "?dub=false")
-            "s2" -> "https://vidsrc.to/embed/anime/$id/$episode"
-            else -> null
-        }
-    }
+    const val HOST = "player.cinezo.live"
+    const val HOST2 = "streamimdb.ru"
 
-    fun watchUrl(
-        tmdbId  : String?,
-        isTv    : Boolean,
-        season  : Int = 1,
-        episode : Int = 1,
-        sub     : SubtitleParams = SubtitleParams(),
-    ): String? {
-        val id = tmdbId ?: return null
-        return if (isTv) tvUrl(id, season, episode, sub) else movieUrl(id, sub)
-    }
-}
-
-data class SubtitleParams(
-    val lang     : String = "fa",
-    val fontSize : Int    = 20,
-    val color    : String = "ffffff",
-    val opacity  : Float  = 0.85f,
-    val font     : String = "Vazirmatn",
-) {
-    fun toQuery(serverId: String): String {
-        if (serverId != "s1") return if (lang.isNotBlank()) "?lang=$lang" else ""
-        val params = buildString {
-            if (lang.isNotBlank()) append("&lang=$lang")
-            append("&fontsize=$fontSize")
-            append("&fontcolor=$color")
-            append("&opacity=$opacity")
-            append("&font=$font")
-            append("&poster=true&pip=true&setting=true&servericon=true")
-        }
-        return "?" + params.trimStart('&')
-    }
-}
-
-object EmbedServers {
-
-    val ALL = listOf(
-        EmbedServer("s1", "Server 1", "player.cinezo.live"),
-        EmbedServer("s2", "Server 2", "vidsrc.to"),
-        EmbedServer("s3", "Server 3", "vidsrc.cc"),
-        EmbedServer("s4", "Server 4", "vidsrc.me"),
-        EmbedServer("s5", "Server 5", "embed.su"),
-        EmbedServer("s6", "Server 6", "2embed.cc"),
-        EmbedServer("s7", "Server 7", "vidsrc.win"),
-        EmbedServer("s8", "Server 8", "vidlink.pro"),
-        EmbedServer("s9", "Server 9", "multiembed.mov"),
+    val servers = listOf(
+        EmbedServer("s1", "سرور ۱", HOST, true),
+        EmbedServer("s2", "سرور ۲", HOST2, false),
+        EmbedServer("s3", "سرور ۳", "vidsrc.to", false),
+        EmbedServer("s4", "سرور ۴", "vidsrc.cc", false),
+        EmbedServer("s5", "سرور ۵", "embed.su", false),
+        EmbedServer("s6", "سرور ۶", "www.2embed.cc", false),
+        EmbedServer("s7", "سرور ۷", "vidlink.pro", false),
+        EmbedServer("s8", "سرور ۸", "multiembed.mov", false)
     )
 
-    val DEFAULT get() = ALL[0]
+    private val ALLOWED_HOSTS: Set<String> =
+        servers.map { it.host }.toSet() + setOf("nextgencloudfabric.com", "2embed.cc")
 
-    private val EMBED_HOSTS = ALL.map { it.host }.toSet() + setOf("proxy.yenime.net")
+    private fun digits(id: String?): String? = id?.filter { it.isDigit() }?.ifBlank { null }
+
+    /** Subtitle language for Server 1's own player ("" = off). */
+    private fun langQuery(lang: String): String =
+        if (lang.isBlank()) "" else "?lang=$lang"
+
+    // ── Server 1 (Cinezo) ────────────────────────────────────────────────────
+
+    fun movieUrl(tmdbId: String?, subLang: String = ""): String? {
+        val id = digits(tmdbId) ?: return null
+        return "https://$HOST/embed/movie/$id${langQuery(subLang)}"
+    }
+
+    fun tvUrl(tmdbId: String?, season: Int, episode: Int, subLang: String = ""): String? {
+        val id = digits(tmdbId) ?: return null
+        return "https://$HOST/embed/tv/$id/$season/$episode${langQuery(subLang)}"
+    }
+
+    fun animeUrl(anilistId: Int, episode: Int, dub: Boolean = false, subLang: String = ""): String =
+        "https://$HOST/embed/anime/$anilistId/$episode?dub=$dub" + (if (subLang.isBlank()) "" else "&lang=$subLang")
+
+    // ── Any server by index ──────────────────────────────────────────────────
+
+    fun movieUrlFor(index: Int, tmdbId: String?, subLang: String = ""): String? {
+        val id = digits(tmdbId) ?: return null
+        return when (servers.getOrNull(index)?.id) {
+            "s1" -> movieUrl(id, subLang)
+            "s2" -> "https://$HOST2/embed/movie/$id"
+            "s3" -> "https://vidsrc.to/embed/movie/$id"
+            "s4" -> "https://vidsrc.cc/v2/embed/movie/$id"
+            "s5" -> "https://embed.su/embed/movie/$id"
+            "s6" -> "https://www.2embed.cc/embed/$id"
+            "s7" -> "https://vidlink.pro/movie/$id"
+            "s8" -> "https://multiembed.mov/?video_id=$id&tmdb=1"
+            else -> null
+        }
+    }
+
+    fun tvUrlFor(index: Int, tmdbId: String?, season: Int, episode: Int, subLang: String = ""): String? {
+        val id = digits(tmdbId) ?: return null
+        return when (servers.getOrNull(index)?.id) {
+            "s1" -> tvUrl(id, season, episode, subLang)
+            "s2" -> "https://$HOST2/embed/tv/$id/$season/$episode"
+            "s3" -> "https://vidsrc.to/embed/tv/$id/$season/$episode"
+            "s4" -> "https://vidsrc.cc/v2/embed/tv/$id/$season/$episode"
+            "s5" -> "https://embed.su/embed/tv/$id/$season/$episode"
+            "s6" -> "https://www.2embed.cc/embedtv/$id&s=$season&e=$episode"
+            "s7" -> "https://vidlink.pro/tv/$id/$season/$episode"
+            "s8" -> "https://multiembed.mov/?video_id=$id&tmdb=1&s=$season&e=$episode"
+            else -> null
+        }
+    }
+
+    // ── Page rules ───────────────────────────────────────────────────────────
 
     fun isAllowedUrl(url: String): Boolean {
         val host = Uri.parse(url).host ?: return false
-        return host in EMBED_HOSTS || host.endsWith(".cloudflare.com")
+        return host in ALLOWED_HOSTS
     }
 
-    fun isMainHost(host: String): Boolean = ALL.any { it.host == host }
-
-    /** True if the URL loads an interactive embed page (not a raw stream). */
+    /** True for every server except Server 1: shown as a visible page, never extracted silently. */
     fun isInteractive(url: String): Boolean {
         val host = Uri.parse(url).host ?: return false
-        return host in EMBED_HOSTS
+        return host != HOST && host in ALLOWED_HOSTS
     }
-}
-
-object Server2 {
-    val HOST  get() = EmbedServers.DEFAULT.host
-    val HOST2 get() = EmbedServers.ALL.getOrNull(1)?.host ?: HOST
-
-    fun isAllowedUrl(url: String)    = EmbedServers.isAllowedUrl(url)
-    fun isInteractive(url: String)   = EmbedServers.isInteractive(url)
 }

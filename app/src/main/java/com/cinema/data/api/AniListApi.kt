@@ -117,7 +117,7 @@ object AniListApi {
                 ?: return@runCatching null
 
             val total = media.optInt("episodes", 0)
-            val status = media.optString("status")
+            val status = media.str("status")
             val next = media.optJSONObject("nextAiringEpisode")
             val nextEp = next?.optInt("episode", 0) ?: 0
             val days = next?.optInt("timeUntilAiring", -1)?.let { if (it >= 0) it / 86400 else -1 } ?: -1
@@ -128,7 +128,7 @@ object AniListApi {
             }
             val genres = media.optJSONArray("genres")?.let { a -> (0 until a.length()).map { a.optString(it) } }.orEmpty()
             val studio = media.optJSONObject("studios")?.optJSONArray("nodes")?.optJSONObject(0)?.optString("name").orEmpty()
-            val season = listOf(media.optString("season"), media.optInt("seasonYear", 0).takeIf { it > 0 }?.toString().orEmpty())
+            val season = listOf(media.str("season"), media.optInt("seasonYear", 0).takeIf { it > 0 }?.toString().orEmpty())
                 .filter { it.isNotBlank() && it != "null" }.joinToString(" ")
             val recs = media.optJSONObject("recommendations")?.optJSONArray("nodes")?.let { arr ->
                 (0 until arr.length()).mapNotNull { i ->
@@ -137,10 +137,10 @@ object AniListApi {
             }.orEmpty()
 
             com.cinema.data.model.AnimeDetails(
-                description = cleanHtml(media.optString("description")),
+                description = cleanHtml(media.str("description")),
                 genres = genres,
                 status = status,
-                format = media.optString("format"),
+                format = media.str("format"),
                 studio = studio,
                 durationMin = media.optInt("duration", 0),
                 totalEpisodes = total,
@@ -152,6 +152,8 @@ object AniListApi {
             )
         }.getOrNull()
     }
+
+    private fun JSONObject.str(name: String): String = if (isNull(name)) "" else optString(name)
 
     private fun cleanHtml(raw: String): String =
         raw.replace(Regex("(?i)<br\\s*/?>"), "\n")
