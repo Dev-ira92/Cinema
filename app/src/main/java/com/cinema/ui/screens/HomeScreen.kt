@@ -145,19 +145,17 @@ fun HomeScreen(
                 }
             }
 
-            AnimatedVisibility(
-                visible = !searchActive,
-                enter   = fadeIn(tween(160)) + expandVertically(tween(200)),
-                exit    = fadeOut(tween(100)) + shrinkVertically(tween(160))
-            ) {
-                GlassSegmentedControl(
-                    options       = listOf("فیلم", "سریال", "انیمه"),
-                    selectedIndex = tab.ordinal,
-                    onSelect      = { tab = HomeTab.values()[it] },
-                    modifier      = Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 8.dp)
+            // The tab decides what is searched (movies / series / anime), so it stays visible; slimmer while searching.
+            GlassSegmentedControl(
+                options       = listOf("فیلم", "سریال", "انیمه"),
+                selectedIndex = tab.ordinal,
+                onSelect      = { tab = HomeTab.values()[it] },
+                height        = if (searchActive) 42.dp else 52.dp,
+                modifier      = Modifier.padding(
+                    start = 16.dp, end = 16.dp,
+                    top = if (searchActive) 8.dp else 12.dp, bottom = 8.dp
                 )
-            }
-            if (searchActive) Spacer(Modifier.height(8.dp))
+            )
 
             Crossfade(
                 targetState   = searchActive,
@@ -380,9 +378,6 @@ private fun ActiveFilters(filters: SearchFilters, onChange: (SearchFilters) -> U
         contentPadding = PaddingValues(horizontal = 16.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        if (filters.type != TypeFilter.All) item("type") {
-            GlassChip(filters.type.label, true, { onChange(filters.copy(type = TypeFilter.All)) })
-        }
         filters.genre?.let { g -> item("genre") { GlassChip(g.fa, true, { onChange(filters.copy(genre = null)) }) } }
         filters.year?.let { y -> item("year") { GlassChip("$y", true, { onChange(filters.copy(year = null)) }) } }
         filters.country?.let { c -> item("country") { GlassChip(c.fa, true, { onChange(filters.copy(country = null)) }) } }

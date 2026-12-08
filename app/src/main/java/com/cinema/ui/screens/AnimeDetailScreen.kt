@@ -30,6 +30,7 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.platform.LocalContext
 import com.cinema.ui.theme.CinemaPrimaryLight
 import com.cinema.ui.theme.CinemaWarning
 import com.cinema.ui.components.pressable
@@ -39,6 +40,7 @@ import com.cinema.ui.components.GlassErrorPanel
 import com.cinema.ui.components.MediaRail
 import com.cinema.ui.components.AnimeCard
 import com.cinema.data.model.AnimeDetails
+import com.cinema.data.AppPrefs
 import com.cinema.data.api.AniListApi
 import androidx.compose.ui.layout.layout
 import androidx.compose.material3.minimumInteractiveComponentSize
@@ -94,6 +96,8 @@ fun AnimeDetailScreen(
     onPlay: (url: String, title: String) -> Unit,
     onAnimeClick: (AnimeItem) -> Unit = {}
 ) {
+    val context = LocalContext.current
+    val subLang = remember { AppPrefs.subtitleLang(context) }
     var selectedEpisode by rememberSaveable { mutableStateOf(1) }
     var dubEnabled      by rememberSaveable { mutableStateOf(false) }
     var details by remember(anime.anilistId) { mutableStateOf<AnimeDetails?>(null) }
@@ -311,7 +315,8 @@ fun AnimeDetailScreen(
                         val watchUrl = Server2.animeUrl(
                             anilistId = anime.anilistId,
                             episode   = selectedEpisode,
-                            dub       = dubEnabled
+                            dub       = dubEnabled,
+                            subLang   = subLang
                         )
                         val label = "${anime.title} قسمت $selectedEpisode" +
                             if (dubEnabled) " (دوبله)" else ""
@@ -348,7 +353,7 @@ fun AnimeDetailScreen(
         }
     }
     if (showDownload) {
-        val watchUrl = Server2.animeUrl(anilistId = anime.anilistId, episode = selectedEpisode, dub = dubEnabled)
+        val watchUrl = Server2.animeUrl(anilistId = anime.anilistId, episode = selectedEpisode, dub = dubEnabled, subLang = subLang)
         DownloadSheet(
             title = anime.title,
             year = anime.year,

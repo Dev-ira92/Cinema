@@ -18,6 +18,8 @@ import android.view.View
 import android.view.WindowManager
 import android.webkit.JavascriptInterface
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceResponse
+import android.webkit.CookieManager
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
@@ -186,9 +188,11 @@ private data class GestureHint(
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
+private val TOKEN_PLAYLIST = Regex("/pl/[^/?]+\\?")
+
 internal fun isStreamUrl(url: String): Boolean {
     val l = url.lowercase()
-    return l.contains(".m3u8") || l.contains(".mp4") ||
+    return TOKEN_PLAYLIST.containsMatchIn(l) || l.contains(".m3u8") || l.contains(".mp4") ||
         l.contains(".mkv")  || l.contains(".ts?")  ||
         l.contains("manifest") || l.contains("playlist.m3u") ||
         (l.contains("video") && (l.contains("mp4") || l.contains("stream")))
@@ -211,7 +215,8 @@ private fun formatTime(ms: Long): String {
 
 // ── JS Bridge ─────────────────────────────────────────────────────────────────
 
-internal val SUB_URL_REGEX = Regex("\\.(vtt|srt|ass|ssa)(\\?|#|$)", RegexOption.IGNORE_CASE)
+private val SUB_URL_REGEX = Regex("\\.(vtt|srt|ass|ssa)(\\?|#|$)", RegexOption.IGNORE_CASE)
+
 private fun langKey(code: String?): String {
     val c = code.orEmpty().lowercase()
     return if (c.startsWith("per") || c.startsWith("fas")) "fa" else c.take(2)
@@ -406,12 +411,14 @@ private fun PlayerContent(
             // Subtitle files are usually requested a moment after the video link appears.
             if (!direct && subs.isEmpty()) delay(1500)
 
+            // The tokenised streams of server 2 expect the embed page as referer.
+            val refHost = if (interactive) "nextgencloudfabric.com" else Server2.HOST
             val dataSourceFactory = OkHttpDataSource.Factory(
                 OkHttpClient.Builder().addInterceptor { chain ->
                     chain.proceed(
                         chain.request().newBuilder()
-                            .header("Referer", "https://${Server2.HOST}")
-                            .header("Origin",  "https://${Server2.HOST}")
+                            .header("Referer", "https://$refHost/")
+                            .header("Origin",  "https://$refHost")
                             .header("User-Agent",
                                 "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/124.0 Safari/537.36")
                             .build()
@@ -439,7 +446,7 @@ private fun PlayerContent(
 
             val mediaItem = ExoMediaItem.Builder()
                 .setUri(Uri.parse(sUrl))
-                .apply { if (sUrl.contains(".m3u8")) setMimeType(MimeTypes.APPLICATION_M3U8) }
+                .apply { if (sUrl.contains(".m3u8") || TOKEN_PLAYLIST.containsMatchIn(sUrl)) setMimeType(MimeTypes.APPLICATION_M3U8) }
                 .setSubtitleConfigurations(subConfigs)
                 .build()
 
@@ -1094,7 +1101,13 @@ private fun PlayerContent(
         if (webMode && safeUrl != null) {
             CompatWebPlayer(
                 url = safeUrl,
-                onStreamFound = { foundUrl -> if (streamUrl == null) startPlayback(foundUrl) },
+                interactive = interactive,
+                onSubtitle = { u -> if (!subs.contains(u)) subs.add(u) },
+                onUseStream = { u ->
+                    webMode = false
+                    autoFallbackDone = true
+                    startPlayback(u)
+                },
                 onBack = { if (interactive) onBack() else webMode = false }
             )
         }
@@ -1343,11 +1356,14 @@ private fun PlayerPill(icon: ImageVector, label: String, onClick: () -> Unit, hi
 @Composable
 private fun CompatWebPlayer(
     url: String,
-    onStreamFound: (String) -> Unit = {},
+    interactive: Boolean,
+    onSubtitle: (String) -> Unit,
+    onUseStream: (String) -> Unit,
     onBack: () -> Unit
 ) {
     var customView by remember { mutableStateOf<View?>(null) }
     var customCallback by remember { mutableStateOf<WebChromeClient.CustomViewCallback?>(null) }
+    var foundStream by remember { mutableStateOf<String?>(null) }
     val web = remember { mutableStateOf<WebView?>(null) }
 
     BackHandler {
@@ -1372,20 +1388,20 @@ private fun CompatWebPlayer(
                         domStorageEnabled = true
                         mediaPlaybackRequiresUserGesture = false
                         mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
-                        userAgentString = WebSettings.getDefaultUserAgent(ctx)
-                            .replace("; wv", "").replace(" Version/4.0", "")
-                        // برای render کپچای canvas/WebGL روی Android 14+
+                        javaScriptCanOpenWindowsAutomatically = false
+                        setSupportMultipleWindows(false)
                         setSupportZoom(false)
                         builtInZoomControls = false
+                        userAgentString = WebSettings.getDefaultUserAgent(ctx)
+                            .replace("; wv", "").replace(" Version/4.0", "")
+                    }
+                    // The captcha of server 2 lives in a cross-site iframe and keeps its session in a cookie:
+                    // without third-party cookies it never shows up / never accepts the answer.
+                    CookieManager.getInstance().apply {
+                        setAcceptCookie(true)
+                        setAcceptThirdPartyCookies(wv, true)
                     }
                     wv.setBackgroundColor(android.graphics.Color.BLACK)
-
-                    // ── Stream intercept: بعد از حل کپچا stream URL رو پیدا میکنه ──
-                    wv.addJavascriptInterface(JsBridge { foundUrl ->
-                        if (SUB_URL_REGEX.containsMatchIn(foundUrl)) return@JsBridge
-                        if (isStreamUrl(foundUrl)) wv.post { onStreamFound(foundUrl) }
-                    }, "Cinema")
-
                     wv.webChromeClient = object : WebChromeClient() {
                         override fun onShowCustomView(view: View?, callback: CustomViewCallback?) {
                             customView = view
@@ -1395,21 +1411,25 @@ private fun CompatWebPlayer(
                             customView = null
                             customCallback = null
                         }
-                        // کپچای rotate از canvas استفاده میکنه — permission grant لازمه
-                        @android.annotation.TargetApi(android.os.Build.VERSION_CODES.LOLLIPOP)
-                        override fun onPermissionRequest(request: android.webkit.PermissionRequest?) {
-                            request?.grant(request.resources)
-                        }
                     }
                     wv.webViewClient = object : WebViewClient() {
                         override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
-                            val u = request?.url?.toString() ?: return true
-                            return !Server2.isAllowedUrl(u)   // block redirects away from the player host
+                            val req = request ?: return true
+                            if (!req.isForMainFrame) return false          // never block iframes (captcha / player)
+                            val u = req.url
+                            if (u.scheme != "http" && u.scheme != "https") return true   // intent:, market: …
+                            // Server 2 hops across several hosts: only block unknown hosts on the normal path.
+                            return if (interactive) false else !Server2.isAllowedUrl(u.toString())
                         }
-                        override fun onPageFinished(view: WebView?, u: String?) {
-                            // INTERCEPT_JS رو در هر صفحه‌ای که لود میشه inject میکنه
-                            // (streamimdb embed و nextgencloudfabric embed هر دو)
-                            view?.evaluateJavascript(INTERCEPT_JS, null)
+
+                        // Passive look at the page's requests (no script injection, so the captcha is untouched).
+                        override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): WebResourceResponse? {
+                            val u = request?.url?.toString() ?: return null
+                            if (SUB_URL_REGEX.containsMatchIn(u)) view?.post { onSubtitle(u) }
+                            val isMaster = TOKEN_PLAYLIST.containsMatchIn(u) && !u.contains("/content/") &&
+                                !Regex("/pl/[^/?]+/[^/?]+").containsMatchIn(u)
+                            if ((isMaster || u.contains(".m3u8")) && foundStream == null) view?.post { foundStream = u }
+                            return null
                         }
                     }
                     web.value = wv
@@ -1429,6 +1449,15 @@ private fun CompatWebPlayer(
                 onClick = onBack,
                 modifier = Modifier.align(Alignment.TopStart).systemBarsPadding().padding(8.dp)
             )
+            foundStream?.let { stream ->
+                GlassButton(
+                    text = "پخش با پلیر برنامه",
+                    icon = Icons.Rounded.PlayArrow,
+                    height = 44.dp,
+                    onClick = { onUseStream(stream) },
+                    modifier = Modifier.align(Alignment.TopEnd).systemBarsPadding().padding(8.dp)
+                )
+            }
         }
     }
 }
