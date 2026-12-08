@@ -2,7 +2,6 @@ package com.cinema.viewmodel
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.cinema.data.api.AniListApi
 import com.cinema.data.api.PersonItem
 import com.cinema.data.api.TmdbApi
 import com.cinema.data.api.TmdbHit
@@ -10,7 +9,6 @@ import com.cinema.data.api.tmdbImage
 import com.cinema.data.api.toMediaItem
 import com.cinema.data.api.toMediaItemAs
 import com.cinema.data.api.toPersonItem
-import com.cinema.data.model.AnimeItem
 import com.cinema.data.model.MediaItem
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -27,6 +25,9 @@ import java.util.Calendar
 // ── Filter model ─────────────────────────────────────────────────────────────
 
 enum class TypeFilter(val label: String) { All("همه"), Movie("فیلم"), Tv("سریال") }
+
+/** Home tabs. */
+enum class HomeTab { MOVIES, TV }
 
 enum class SortMode(val label: String, val movie: String, val tv: String) {
     Popular("محبوب‌ترین", "popularity.desc", "popularity.desc"),
@@ -123,7 +124,6 @@ data class CollectionCard(val id: Int, val name: String, val posterUrl: String?)
 data class ExploreUiState(
     val movieRails  : List<Rail<MediaItem>> = emptyList(),
     val tvRails     : List<Rail<MediaItem>> = emptyList(),
-    val animeRails  : List<Rail<AnimeItem>> = emptyList(),
     val collections : List<CollectionCard>  = emptyList(),
 
     val query       : String                = "",
@@ -132,7 +132,6 @@ data class ExploreUiState(
     val searching   : Boolean               = false,
     val loadingMore : Boolean               = false,
     val results     : List<MediaItem>       = emptyList(),
-    val animeResults: List<AnimeItem>       = emptyList(),
     val people      : List<PersonItem>      = emptyList(),
     /** Set when the query is clearly one person's name: results are that person's filmography. */
     val focusPerson : PersonItem?           = null,
@@ -145,8 +144,6 @@ private data class RailDef(
     val key: String, val title: String, val type: String,
     val list: String? = null, val trending: Boolean = false
 )
-
-private data class AnimeRailDef(val key: String, val title: String, val sort: String, val status: String? = null)
 
 private val MOVIE_RAILS = listOf(
     RailDef("trend",   "پرطرفدار این هفته",       "movie", trending = true),
@@ -161,13 +158,6 @@ private val TV_RAILS = listOf(
     RailDef("popular", "محبوب‌ترین سریال‌ها",     "tv", "popular"),
     RailDef("top",     "برترین سریال‌های تاریخ",  "tv", "top_rated"),
     RailDef("air",     "در حال پخش",              "tv", "on_the_air")
-)
-
-private val ANIME_RAILS = listOf(
-    AnimeRailDef("trend",   "پرطرفدار این روزها", "TRENDING_DESC"),
-    AnimeRailDef("popular", "محبوب‌ترین انیمه‌ها", "POPULARITY_DESC"),
-    AnimeRailDef("top",     "برترین امتیاز",       "SCORE_DESC"),
-    AnimeRailDef("air",     "در حال پخش",          "POPULARITY_DESC", "RELEASING")
 )
 
 // ── ViewModel ────────────────────────────────────────────────────────────────
@@ -209,7 +199,7 @@ class ExploreViewModel : ViewModel() {
     private fun isActive(): Boolean {
         val s = _state.value
         val textActive = s.query.trim().length >= 2
-        return if (tab == HomeTab.ANIME) textActive else textActive || !s.filters.isEmpty
+        return textActive || !s.filters.isEmpty
     }
 
     // ── Rails ────────────────────────────────────────────────────────────────
@@ -226,10 +216,6 @@ class ExploreViewModel : ViewModel() {
                 _state.update { it.copy(tvRails = TV_RAILS.map { d -> Rail(d.key, d.title) }) }
                 TV_RAILS.forEach { loadRail(t, it) }
             }
-            HomeTab.ANIME -> {
-                _state.update { it.copy(animeRails = ANIME_RAILS.map { d -> Rail(d.key, d.title) }) }
-                ANIME_RAILS.forEach { loadAnimeRail(it) }
-            }
         }
     }
 
@@ -241,9 +227,6 @@ class ExploreViewModel : ViewModel() {
             HomeTab.TV -> TV_RAILS.firstOrNull { it.key == key }?.let {
                 markLoading(t, key); loadRail(t, it)
             }
-            HomeTab.ANIME -> ANIME_RAILS.firstOrNull { it.key == key }?.let {
-                markLoading(t, key); loadAnimeRail(it)
-            }
         }
     }
 
@@ -252,7 +235,6 @@ class ExploreViewModel : ViewModel() {
             when (t) {
                 HomeTab.MOVIES -> s.copy(movieRails = s.movieRails.map { if (it.key == key) it.copy(loading = true, failed = false) else it })
                 HomeTab.TV     -> s.copy(tvRails = s.tvRails.map { if (it.key == key) it.copy(loading = true, failed = false) else it })
-                HomeTab.ANIME  -> s.copy(animeRails = s.animeRails.map { if (it.key == key) it.copy(loading = true, failed = false) else it })
             }
         }
     }
@@ -279,22 +261,6 @@ class ExploreViewModel : ViewModel() {
                     ) else it
                 }
                 if (t == HomeTab.MOVIES) s.copy(movieRails = upd(s.movieRails)) else s.copy(tvRails = upd(s.tvRails))
-            }
-        }
-    }
-
-    private fun loadAnimeRail(def: AnimeRailDef) {
-        viewModelScope.launch {
-            val result = runCatching { AniListApi.browse(def.sort, def.status) }
-            if (result.exceptionOrNull() is CancellationException) return@launch
-            _state.update { s ->
-                s.copy(animeRails = s.animeRails.map {
-                    if (it.key == def.key) it.copy(
-                        items = result.getOrDefault(emptyList()),
-                        loading = false,
-                        failed = result.isFailure
-                    ) else it
-                })
             }
         }
     }
@@ -336,14 +302,14 @@ class ExploreViewModel : ViewModel() {
         if (!isActive()) {
             _state.update {
                 it.copy(
-                    searching = false, loadingMore = false, results = emptyList(), animeResults = emptyList(),
+                    searching = false, loadingMore = false, results = emptyList(), 
                     people = emptyList(), focusPerson = null, error = null, searched = false, endReached = false
                 )
             }
             return
         }
         _state.update {
-            it.copy(searching = true, loadingMore = false, results = emptyList(), animeResults = emptyList(),
+            it.copy(searching = true, loadingMore = false, results = emptyList(), 
                 people = emptyList(), focusPerson = null, error = null, searched = false, endReached = false)
         }
         page = 1
@@ -381,18 +347,6 @@ class ExploreViewModel : ViewModel() {
     private suspend fun fetchPage(first: Boolean) {
         val s = _state.value
         val raw = s.query.trim()
-
-        // Anime tab: plain AniList title search.
-        if (tab == HomeTab.ANIME) {
-            val items = AniListApi.search(raw, page)
-            _state.update {
-                it.copy(
-                    animeResults = if (first) items else it.animeResults + items.filter { n -> it.animeResults.none { o -> o.anilistId == n.anilistId } },
-                    searching = false, loadingMore = false, searched = true, endReached = items.size < 24
-                )
-            }
-            return
-        }
 
         val parsed = parse(raw, s.filters)
         // The selected tab decides the type: Movies tab -> movies only, Series tab -> series only.
