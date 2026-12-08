@@ -38,7 +38,6 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.cinema.data.UiPrefs
-import com.cinema.data.model.AnimeItem
 import com.cinema.data.model.MediaItem
 import com.cinema.ui.theme.CinemaGold
 import com.cinema.ui.theme.CinemaHint
@@ -168,22 +167,6 @@ fun PosterCard(item: MediaItem, onClick: (MediaItem) -> Unit, showType: Boolean 
         rating = item.rating,
         typeLabel = if (showType) (if (item.isTv) "سریال" else "فیلم") else null,
         onClick = { onClick(item) }
-    )
-}
-
-@Composable
-fun AnimeCard(anime: AnimeItem, onClick: (AnimeItem) -> Unit) {
-    val subtitle = remember(anime.year, anime.episodes) {
-        listOf(anime.year, if (anime.episodes > 0) "${anime.episodes} قسمت" else "")
-            .filter { it.isNotBlank() }
-            .joinToString("  ·  ")
-    }
-    GlassPosterCard(
-        title = anime.title,
-        posterUrl = anime.posterUrl,
-        subtitle = subtitle,
-        rating = anime.rating,
-        onClick = { onClick(anime) }
     )
 }
 
