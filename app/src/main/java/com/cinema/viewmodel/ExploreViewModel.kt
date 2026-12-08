@@ -395,7 +395,8 @@ class ExploreViewModel : ViewModel() {
         }
 
         val parsed = parse(raw, s.filters)
-        val f = parsed.filters
+        // The selected tab decides the type: Movies tab -> movies only, Series tab -> series only.
+        val f = parsed.filters.copy(type = if (tab == HomeTab.TV) TypeFilter.Tv else TypeFilter.Movie)
         val hits: List<TmdbHit>
         var people: List<PersonItem> = emptyList()
 
