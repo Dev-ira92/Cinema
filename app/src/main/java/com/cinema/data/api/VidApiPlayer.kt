@@ -47,9 +47,6 @@ object Server2 {
         return "https://$HOST/embed/tv/$id/$season/$episode${langQuery(subLang)}"
     }
 
-    fun animeUrl(anilistId: Int, episode: Int, dub: Boolean = false, subLang: String = ""): String =
-        "https://$HOST/embed/anime/$anilistId/$episode?dub=$dub" + (if (subLang.isBlank()) "" else "&lang=$subLang")
-
     // ── Any server by index ──────────────────────────────────────────────────
 
     fun movieUrlFor(index: Int, tmdbId: String?, subLang: String = ""): String? {
