@@ -1,38 +1,23 @@
 package com.cinema.data
 
 import android.content.Context
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 
 /**
- * In-memory UI preferences. Call init(ctx) once at app start.
- * Properties are readable without a context everywhere (Composables, adapters, etc).
+ * Appearance preferences that the UI reads live (Compose snapshot state):
+ * changing one in Settings updates every screen immediately.
  */
 object UiPrefs {
+    /** 0 = small posters, 1 = medium, 2 = large */
+    var posterSize by mutableStateOf(1)
+    var showRatings by mutableStateOf(true)
+    var haptics by mutableStateOf(true)
 
-    var posterSize  : Int     = 1
-        private set
-    var showRatings : Boolean = true
-        private set
-    var haptics     : Boolean = true
-        private set
-
-    fun init(ctx: Context) {
-        posterSize  = AppPrefs.posterSize(ctx)
-        showRatings = AppPrefs.showRatings(ctx)
-        haptics     = AppPrefs.haptics(ctx)
-    }
-
-    fun setPosterSize(ctx: Context, v: Int) {
-        posterSize = v
-        AppPrefs.setPosterSize(ctx, v)
-    }
-
-    fun setShowRatings(ctx: Context, v: Boolean) {
-        showRatings = v
-        AppPrefs.setShowRatings(ctx, v)
-    }
-
-    fun setHaptics(ctx: Context, v: Boolean) {
-        haptics = v
-        AppPrefs.setHaptics(ctx, v)
+    fun load(context: Context) {
+        posterSize = AppPrefs.posterSize(context)
+        showRatings = AppPrefs.showRatings(context)
+        haptics = AppPrefs.haptics(context)
     }
 }
