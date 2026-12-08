@@ -9,10 +9,13 @@ android {
 
     defaultConfig {
         applicationId = "com.cinema"
-        minSdk        = 24
+        minSdk        = 26   // required by the torrent engine (jlibtorrent AAR)
         targetSdk     = 35
         versionCode   = 1
         versionName   = "1.0"
+
+        // The torrent engine ships native code for every ABI: keep the two that real phones use.
+        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
 
         val tmdbKey = (providers.gradleProperty("TMDB_API_KEY").orNull
             ?: System.getenv("TMDB_API_KEY")
@@ -37,7 +40,7 @@ android {
     }
 
     composeOptions {
-        kotlinCompilerExtensionVersion = "1.5.15"
+        kotlinCompilerExtensionVersion = "1.5.14"
     }
 
     compileOptions {
@@ -45,16 +48,7 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
-    kotlinOptions {
-        jvmTarget = "17"
-        freeCompilerArgs += listOf(
-            "-opt-in=androidx.compose.material3.ExperimentalMaterial3Api",
-            "-opt-in=androidx.compose.foundation.ExperimentalFoundationApi",
-            "-opt-in=kotlinx.coroutines.ExperimentalCoroutinesApi",
-            "-opt-in=androidx.media3.common.util.UnstableApi",
-            "-XXLanguage:+BreakContinueInInlineLambdas",
-        )
-    }
+    kotlinOptions { jvmTarget = "17" }
 
     packaging {
         resources { excludes += "/META-INF/{AL2.0,LGPL2.1}" }
@@ -78,17 +72,23 @@ dependencies {
     implementation(libs.compose.material.icons.extended)
 
     implementation(libs.navigation.compose)
+
     implementation(libs.retrofit)
     implementation(libs.retrofit.gson)
     implementation(libs.okhttp)
     implementation(libs.gson)
+
     implementation(libs.coroutines.android)
     implementation(libs.coil.compose)
 
-    implementation(libs.media3.exoplayer)
-    implementation(libs.media3.exoplayer.hls)
-    implementation(libs.media3.exoplayer.dash)
-    implementation(libs.media3.ui)
+    // Media3 ExoPlayer — پخش مستقیم HLS/MP4
+    implementation("androidx.media3:media3-exoplayer:1.3.1")
+    implementation("androidx.media3:media3-exoplayer-hls:1.3.1")
+    implementation("androidx.media3:media3-exoplayer-dash:1.3.1")
+    // 2.1.3.0 is still "unreleased" upstream (not on Maven); 2.0.15.3 is the latest published release.
+    implementation("com.frostwire:jlibtorrent-android:2.0.15.3")
+    implementation("androidx.media3:media3-ui:1.3.1")
+    implementation("androidx.media3:media3-datasource-okhttp:1.3.1")
 
     debugImplementation("androidx.compose.ui:ui-tooling")
 }
