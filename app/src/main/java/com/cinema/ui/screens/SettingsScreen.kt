@@ -417,7 +417,7 @@ private fun AboutPage() {
         GlassSettingsDivider()
         GlassSettingsRow(
             icon = Icons.Rounded.Storage, title = "منابع داده",
-            subtitle = "TMDB · AniList · IMDb · Cinezo",
+            subtitle = "TMDB · IMDb · Cinezo",
             onClick = { showSources = true }
         )
     }
@@ -426,7 +426,6 @@ private fun AboutPage() {
         GlassDialog(onDismiss = { showSources = false }, title = "منابع داده") {
             listOf(
                 "TMDB — اطلاعات فیلم، سریال، اشخاص و پیشنهادها",
-                "AniList — فهرست و اطلاعات انیمه",
                 "IMDb — پیشنهاد جستجو",
                 "Cinezo — پخش‌کننده"
             ).forEach {

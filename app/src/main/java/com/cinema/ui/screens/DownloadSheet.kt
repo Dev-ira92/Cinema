@@ -46,10 +46,6 @@ import com.cinema.data.StreamExtractor
 import com.cinema.data.StreamInfo
 import com.cinema.data.TorrentStreamer
 import com.cinema.data.saveSubtitle
-import com.cinema.data.api.ArchiveApi
-import com.cinema.data.api.ArchiveDetail
-import com.cinema.data.api.ArchiveResult
-import com.cinema.data.api.ArchiveVideo
 import com.cinema.data.api.Server2
 import com.cinema.data.api.TorrentApi
 import com.cinema.data.api.TorrentOption
@@ -76,8 +72,7 @@ import kotlinx.coroutines.launch
 /**
  * "Download link" sheet with three sources:
  *  0. Main server  – the real video link of the server that plays the film (extracted on demand),
- *  1. Internet Archive – public-domain films, direct files,
- *  2. Torrent – magnet links (movies).
+ *  1. Torrent – stream or download via magnet link.
  */
 @Composable
 fun DownloadSheet(
@@ -90,13 +85,12 @@ fun DownloadSheet(
     playTitle: String,
     onPlay: (url: String, title: String) -> Unit,
     onDismiss: () -> Unit,
-    showTorrent: Boolean = true,
     initialTab: Int = 0,
     season: Int? = null,
     episode: Int? = null
 ) {
     val ctx = LocalContext.current
-    var tab by remember { mutableStateOf(if (showTorrent) initialTab else initialTab.coerceAtMost(1)) }
+    var tab by remember { mutableStateOf(initialTab.coerceIn(0, 1)) }
 
     // Closing the sheet by hand cancels a torrent that is still connecting / buffering.
     val dismissByUser = {
@@ -105,16 +99,15 @@ fun DownloadSheet(
         onDismiss()
     }
 
-    GlassBottomSheet(onDismiss = dismissByUser, title = if (tab == 2) "پخش و دانلود تورنت" else "لینک دانلود") {
+    GlassBottomSheet(onDismiss = dismissByUser, title = if (tab == 1) "پخش و دانلود تورنت" else "لینک دانلود") {
         GlassSegmentedControl(
-            options = if (showTorrent) listOf("سرور اصلی", "آرشیو", "تورنت") else listOf("سرور اصلی", "آرشیو"),
+            options = listOf("سرور اصلی", "تورنت"),
             selectedIndex = tab,
             onSelect = { tab = it },
             modifier = Modifier.padding(bottom = 8.dp)
         )
         when (tab) {
             0 -> MainServerTab(ctx, watchUrl, playTitle, onPlay = { u, t -> onDismiss(); onPlay(u, t) })
-            1 -> ArchiveTab(ctx, title, year, onPlay = { u, t -> onDismiss(); onPlay(u, t) })
             else -> TorrentTab(
                 ctx, title, isTv, imdbId, lookupDone, season, episode,
                 onPlayLocal = { u, t -> onDismiss(); onPlay(u, t) }
@@ -329,112 +322,7 @@ private fun DownloadStatus(p: DownloadProgress, onPlay: (String, String) -> Unit
     }
 }
 
-// ── Tab 1: Internet Archive ───────────────────────────────────────────────────
-
-@Composable
-private fun ArchiveTab(ctx: Context, title: String, year: String, onPlay: (String, String) -> Unit) {
-    var query by remember { mutableStateOf(title) }
-    var results by remember { mutableStateOf<List<ArchiveResult>?>(null) }
-    var busy by remember { mutableStateOf(false) }
-    var failed by remember { mutableStateOf(false) }
-    var attempt by remember { mutableStateOf(0) }
-    var selected by remember { mutableStateOf<ArchiveResult?>(null) }
-    var detail by remember { mutableStateOf<ArchiveDetail?>(null) }
-    var detailBusy by remember { mutableStateOf(false) }
-
-    LaunchedEffect(query, attempt) {
-        if (selected != null) return@LaunchedEffect
-        delay(500)
-        busy = true
-        try {
-            val r = ArchiveApi.search(query, year)
-            results = r
-            failed = r == null
-        } finally {
-            busy = false
-        }
-    }
-    LaunchedEffect(selected) {
-        val s = selected ?: return@LaunchedEffect
-        detail = null
-        detailBusy = true
-        try { detail = ArchiveApi.details(s.id) } finally { detailBusy = false }
-    }
-
-    val sel = selected
-    if (sel == null) {
-        GlassSearchBar(query, { query = it }, "جستجو در Internet Archive", loading = busy)
-        val list = results
-        when {
-            failed -> {
-                Note("اتصال به آرشیو برقرار نشد.")
-                GlassButton("تلاش مجدد", { attempt++ }, icon = Icons.Rounded.Refresh,
-                    style = GlassButtonStyle.Glass, height = 48.dp, modifier = Modifier.fillMaxWidth())
-            }
-            !busy && list != null && list.isEmpty() ->
-                Note("چیزی در آرشیو پیدا نشد. آرشیو بیشتر فیلم‌های قدیمی و دامنه‌ی عمومی را دارد؛ عبارت دیگری امتحان کنید.")
-            else -> list.orEmpty().forEach { r ->
-                GlassPanel(
-                    onClick = { selected = r },
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp)
-                ) {
-                    Text(
-                        r.title, color = CinemaText,
-                        style = MaterialTheme.typography.titleSmall.copy(textDirection = TextDirection.Content),
-                        maxLines = 2, overflow = TextOverflow.Ellipsis
-                    )
-                    if (r.year.isNotBlank()) Text(r.year, color = CinemaHint, style = MaterialTheme.typography.bodySmall)
-                }
-            }
-        }
-    } else {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            GlassChip("بازگشت", false, { selected = null; detail = null })
-            Text(sel.title, color = CinemaText, style = MaterialTheme.typography.titleSmall, maxLines = 1,
-                overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-        }
-        val d = detail
-        when {
-            detailBusy -> Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) { GlassLoading() }
-            d == null -> Note("فهرست فایل‌ها بارگذاری نشد.")
-            d.videos.isEmpty() -> Note("فایل ویدیویی قابل پخش پیدا نشد.")
-            else -> {
-                d.videos.forEach { v -> FileRow(ctx, v, play = { onPlay(v.url, sel.title) }) }
-                if (d.subtitles.isNotEmpty()) {
-                    Text("زیرنویس‌ها", color = CinemaMuted, style = MaterialTheme.typography.labelLarge,
-                        modifier = Modifier.padding(top = 6.dp))
-                    d.subtitles.forEach { s -> FileRow(ctx, s, play = null) }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun FileRow(ctx: Context, v: ArchiveVideo, play: (() -> Unit)?) {
-    GlassPanel(contentPadding = PaddingValues(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 8.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            Column(Modifier.weight(1f)) {
-                Text(
-                    v.name.substringAfterLast('/'), color = CinemaText,
-                    style = MaterialTheme.typography.bodyMedium.copy(textDirection = TextDirection.Ltr),
-                    maxLines = 2, overflow = TextOverflow.Ellipsis
-                )
-                Text(sizeText(v.size), color = CinemaHint, style = MaterialTheme.typography.bodySmall)
-            }
-            if (play != null) {
-                GlassIconButton(Icons.Rounded.PlayArrow, "پخش", play, selected = true)
-            }
-            GlassIconButton(Icons.Rounded.Download, "دانلود", {
-                val ok = enqueueFileDownload(ctx, v.url, v.name.substringAfterLast('/').substringBeforeLast('.'))
-                toast(ctx, if (ok) "دانلود شروع شد" else "دانلود شروع نشد")
-            })
-            GlassIconButton(Icons.Rounded.ContentCopy, "کپی لینک", { copy(ctx, "archive", v.url) })
-        }
-    }
-}
-
-// ── Tab 2: torrent (stream / magnet) ──────────────────────────────────────────
+// ── Tab 1: torrent (stream / magnet) ──────────────────────────────────────────
 
 @Composable
 private fun TorrentTab(
@@ -558,10 +446,10 @@ private fun TorrentTab(
             }
         }
     } else {
-        Note("برای سریال و انیمه لینک مگنت قسمت یا فصل را در کادر زیر بچسبانید.")
+        Note("برای سریال لینک مگنت قسمت یا فصل را در کادر زیر بچسبانید.")
     }
 
-    // ── Any magnet link (series, anime, other films) ────────────────────────
+    // ── Any magnet link (series, other films) ────────────────────────
     GlassSearchBar(
         query = magnetText,
         onQueryChange = { magnetText = it.trim() },

@@ -53,9 +53,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.cinema.data.AppPrefs
-import com.cinema.data.model.AnimeItem
 import com.cinema.data.model.MediaItem
-import com.cinema.ui.components.AnimeCard
 import com.cinema.ui.components.CinemaBackdrop
 import com.cinema.ui.components.GlassChip
 import com.cinema.ui.components.GlassIconButton
@@ -86,7 +84,6 @@ import com.cinema.viewmodel.TypeFilter
 @Composable
 fun HomeScreen(
     onMediaClick      : (MediaItem) -> Unit,
-    onAnimeClick      : (AnimeItem) -> Unit,
     onPersonClick     : (id: Int, name: String) -> Unit,
     onCollectionClick : (id: Int, name: String) -> Unit,
     onSettingsClick   : () -> Unit,
@@ -108,9 +105,8 @@ fun HomeScreen(
     }
     LaunchedEffect(tab) { vm.setTab(tab) }
 
-    val isAnime = tab == HomeTab.ANIME
     val textActive = state.query.trim().length >= 2
-    val searchActive = if (isAnime) textActive else textActive || !state.filters.isEmpty
+    val searchActive = textActive || !state.filters.isEmpty
 
     CinemaBackdrop(Modifier.fillMaxSize()) {
         Column(
@@ -129,12 +125,12 @@ fun HomeScreen(
                 GlassSearchBar(
                     query         = state.query,
                     onQueryChange = vm::onQueryChanged,
-                    placeholder   = if (isAnime) "جستجوی انیمه…" else "جستجو: فیلم، بازیگر، ژانر، سال…",
+                    placeholder   = "جستجو: فیلم، بازیگر، ژانر، سال…",
                     loading       = textActive && state.searching,
                     onClear       = vm::clearSearch,
                     modifier      = Modifier.weight(1f)
                 )
-                if (!isAnime) {
+                run {
                     GlassIconButton(
                         icon = Icons.Rounded.Tune,
                         contentDescription = "فیلتر جستجو",
@@ -145,9 +141,9 @@ fun HomeScreen(
                 }
             }
 
-            // The tab decides what is searched (movies / series / anime), so it stays visible; slimmer while searching.
+            // The tab decides what is searched (movies / series), so it stays visible; slimmer while searching.
             GlassSegmentedControl(
-                options       = listOf("فیلم", "سریال", "انیمه"),
+                options       = listOf("فیلم", "سریال"),
                 selectedIndex = tab.ordinal,
                 onSelect      = { tab = HomeTab.values()[it] },
                 height        = if (searchActive) 42.dp else 52.dp,
@@ -164,9 +160,9 @@ fun HomeScreen(
                 label         = "homeContent"
             ) { active ->
                 if (active) {
-                    ResultsContent(state, vm, isAnime, onMediaClick, onAnimeClick, onPersonClick)
+                    ResultsContent(state, vm, onMediaClick, onPersonClick)
                 } else {
-                    RailsContent(tab, state, vm, onMediaClick, onAnimeClick, onCollectionClick)
+                    RailsContent(tab, state, vm, onMediaClick, onCollectionClick)
                 }
             }
         }
@@ -226,7 +222,6 @@ private fun RailsContent(
     state             : ExploreUiState,
     vm                : ExploreViewModel,
     onMediaClick      : (MediaItem) -> Unit,
-    onAnimeClick      : (AnimeItem) -> Unit,
     onCollectionClick : (id: Int, name: String) -> Unit
 ) {
     LazyColumn(
@@ -235,15 +230,6 @@ private fun RailsContent(
         verticalArrangement = Arrangement.spacedBy(24.dp)
     ) {
         when (tab) {
-            HomeTab.ANIME -> {
-                items(state.animeRails, key = { "a-" + it.key }) { rail ->
-                    MediaRail(
-                        title = rail.title, items = rail.items,
-                        loading = rail.loading, failed = rail.failed,
-                        onRetry = { vm.retryRail(HomeTab.ANIME, rail.key) }
-                    ) { anime -> AnimeCard(anime, onAnimeClick) }
-                }
-            }
             else -> {
                 val isTv = tab == HomeTab.TV
                 val rails = if (isTv) state.tvRails else state.movieRails
@@ -295,27 +281,13 @@ private fun RailsContent(
 private fun ResultsContent(
     state         : ExploreUiState,
     vm            : ExploreViewModel,
-    isAnime       : Boolean,
     onMediaClick  : (MediaItem) -> Unit,
-    onAnimeClick  : (AnimeItem) -> Unit,
     onPersonClick : (id: Int, name: String) -> Unit
 ) {
     Column(Modifier.fillMaxSize()) {
-        if (!isAnime) ActiveFilters(state.filters, vm::setFilters)
+        ActiveFilters(state.filters, vm::setFilters)
 
-        if (isAnime) {
-            MediaGrid(
-                list       = state.animeResults,
-                itemKey    = { it.key },
-                loading    = state.searching || state.loadingMore,
-                error      = state.error,
-                emptyText  = if (state.searched) "انیمه‌ای پیدا نشد." else "",
-                endReached = state.endReached,
-                onLoadMore = vm::loadMore,
-                onRetry    = vm::retry,
-                modifier   = Modifier.weight(1f)
-            ) { anime -> AnimeCard(anime, onAnimeClick) }
-        } else {
+        run {
             MediaGrid(
                 list       = state.results,
                 itemKey    = { it.key },

@@ -462,7 +462,7 @@ fun DetailScreen(
                         },
                         onClick = {
                             if (source == torrentSource) {
-                                sheetTab = 2
+                                sheetTab = 1
                                 showDownload = true
                             } else {
                                 chosenUrl?.let { url ->

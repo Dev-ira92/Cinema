@@ -310,7 +310,7 @@ private fun PlayerContent(
     val activity  = remember(context) { context.findActivity() }
     val safeUrl   = remember(url) { url.takeIf { Server2.isAllowedUrl(it) } }
     val direct    = remember(url) {
-        url.startsWith("https://archive.org/download/") || url.startsWith("content://") ||
+        url.startsWith("content://") ||
             url.startsWith("file://") || url.startsWith("http://127.0.0.1")
     }
     val interactive = remember(url) { Server2.isInteractive(url) }
