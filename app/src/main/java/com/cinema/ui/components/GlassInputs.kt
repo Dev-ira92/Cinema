@@ -50,6 +50,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextDirection
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.cinema.ui.theme.CinemaHint
@@ -170,7 +171,8 @@ fun GlassSegmentedControl(
     options: List<String>,
     selectedIndex: Int,
     onSelect: (Int) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    height: Dp = 52.dp
 ) {
     if (options.isEmpty()) return
     val shape = CinemaShapes.large
@@ -179,7 +181,7 @@ fun GlassSegmentedControl(
     BoxWithConstraints(
         modifier = modifier
             .fillMaxWidth()
-            .height(52.dp)
+            .height(height)
             .glassSurface(shape, GlassLevel.Normal)
             .padding(4.dp)
     ) {

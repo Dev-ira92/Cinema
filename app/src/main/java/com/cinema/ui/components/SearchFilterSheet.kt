@@ -58,13 +58,6 @@ fun SearchFilterSheet(
     fun toggle(s: Section) { open = if (open == s) null else s }
 
     GlassBottomSheet(onDismiss = onDismiss, title = "فیلتر جستجو") {
-        GlassSegmentedControl(
-            options = TypeFilter.values().map { it.label },
-            selectedIndex = filters.type.ordinal,
-            onSelect = { onChange(filters.copy(type = TypeFilter.values()[it])) },
-            modifier = Modifier.padding(bottom = 6.dp)
-        )
-
         FilterSection("ژانر", filters.genre?.fa ?: "همه", open == Section.Genre, { toggle(Section.Genre) }) {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 ExploreData.genres.forEach { g ->
