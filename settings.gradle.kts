@@ -12,8 +12,11 @@ dependencyResolutionManagement {
     repositories {
         google()
         mavenCentral()
-        // TorrentStream-Android از jitpack سرو میشه
-        maven { url = uri("https://jitpack.io") }
+        // jlibtorrent (torrent engine for in-app torrent streaming)
+        maven {
+            url = uri("https://dl.frostwire.com/maven")
+            content { includeGroup("com.frostwire") }
+        }
     }
 }
 
