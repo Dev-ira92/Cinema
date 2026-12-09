@@ -181,18 +181,20 @@ fun PersonScreen(
                     }
                     if (state.titles.isNotEmpty()) {
                         item(span = { GridItemSpan(maxLineSpan) }) {
-                            GlassSectionHeader(
-                                title = "آثار برجسته",
-                                trailing = if (state.titles.size > 12) {
-                                    {
+                            if (state.titles.size > 12) {
+                                GlassSectionHeader(
+                                    title = "آثار برجسته",
+                                    trailing = {
                                         GlassChip(
                                             label = if (showAllWorks) "نمایش کمتر" else "همه (${state.titles.size})",
                                             selected = showAllWorks,
                                             onClick = { showAllWorks = !showAllWorks }
                                         )
                                     }
-                                } else null
-                            )
+                                )
+                            } else {
+                                GlassSectionHeader(title = "آثار برجسته")
+                            }
                         }
                     }
                 }
