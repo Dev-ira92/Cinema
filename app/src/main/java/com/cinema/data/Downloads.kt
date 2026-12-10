@@ -105,13 +105,16 @@ object HlsDownloader {
         .addInterceptor { chain ->
             chain.proceed(
                 chain.request().newBuilder()
-                    .header("Referer", "https://${Server2.HOST}")
-                    .header("Origin", "https://${Server2.HOST}")
+                    .header("Referer", referer)
+                    .header("Origin", referer.trimEnd('/'))
                     .header("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/124.0 Safari/537.36")
                     .build()
             )
         }
         .build()
+
+    /** Referer sent with every request: the address of the page that plays the video (set from the server's page URL). */
+    @Volatile var referer: String = "https://${Server2.HOST}/"
 
     val isRunning: Boolean get() = job?.isActive == true
 
@@ -447,7 +450,7 @@ suspend fun saveSubtitle(context: Context, name: String, url: String): Boolean =
     runCatching {
         val client = OkHttpClient.Builder().connectTimeout(15, TimeUnit.SECONDS).readTimeout(30, TimeUnit.SECONDS).build()
         fun get(u: String): String = client.newCall(
-            Request.Builder().url(u).header("Referer", "https://${Server2.HOST}").build()
+            Request.Builder().url(u).header("Referer", HlsDownloader.referer).build()
         ).execute().use { r -> if (!r.isSuccessful) error("http ${r.code}"); r.body?.string().orEmpty() }
 
         var text = get(url)

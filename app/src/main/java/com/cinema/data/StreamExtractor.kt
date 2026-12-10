@@ -12,6 +12,8 @@ import com.cinema.data.api.Server2
 import com.cinema.ui.screens.INTERCEPT_JS
 import com.cinema.ui.screens.JsBridge
 import com.cinema.ui.screens.isStreamUrl
+import com.cinema.ui.screens.isSubtitleUrl
+import android.webkit.WebResourceResponse
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -25,8 +27,6 @@ import kotlinx.coroutines.withTimeoutOrNull
  */
 /** [subtitleUrls]: subtitle files (.vtt/.srt/.ass) the player requested while loading. */
 data class ExtractResult(val streamUrl: String, val subtitleUrls: List<String>)
-
-private val SUBTITLE_REGEX = Regex("\\.(vtt|srt|ass|ssa)(\\?|#|$)", RegexOption.IGNORE_CASE)
 
 object StreamExtractor {
 
@@ -49,13 +49,20 @@ object StreamExtractor {
                         .replace("; wv", "").replace(" Version/4.0", "")
                 }
                 wv.addJavascriptInterface(JsBridge { u ->
-                    if (SUBTITLE_REGEX.containsMatchIn(u)) subs.add(u)
+                    if (isSubtitleUrl(u)) subs.add(u)
                     if (isStreamUrl(u)) found.complete(u)
                 }, "Cinema")
                 wv.webChromeClient = object : WebChromeClient() {}
                 wv.webViewClient = object : WebViewClient() {
                     override fun onPageFinished(view: WebView?, u: String?) {
                         view?.evaluateJavascript(INTERCEPT_JS, null)
+                    }
+                    // Sees every request of the page (also web workers and iframes), not only script-made ones.
+                    override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): WebResourceResponse? {
+                        val u = request?.url?.toString() ?: return null
+                        if (isSubtitleUrl(u)) subs.add(u)
+                        if (isStreamUrl(u)) found.complete(u)
+                        return null
                     }
                     override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
                         val u = request?.url?.toString() ?: return false
