@@ -10,13 +10,17 @@ object Server2 {
     const val HOST = "player.cinezo.live"
     const val HOST2 = "vidfast.pro"
 
+    /** The first server of the original app (VidAPI player). It takes an IMDb id (tt…) or a TMDB id and `ds_lang` for subtitles. */
+    const val HOST3 = "vaplayer.ru"
+
     val servers = listOf(
         EmbedServer("s1", "سرور ۱", HOST),
-        EmbedServer("s2", "سرور ۲", HOST2)
+        EmbedServer("s2", "سرور ۲", HOST2),
+        EmbedServer("s3", "سرور ۳", HOST3)
     )
 
     // vidfast.pro redirects to vidfast.vc
-    private val ALLOWED_HOSTS = setOf(HOST, HOST2, "vidfast.vc")
+    private val ALLOWED_HOSTS = setOf(HOST, HOST2, "vidfast.vc", HOST3)
 
     private fun digits(id: String?): String? = id?.filter { it.isDigit() }?.ifBlank { null }
 
@@ -37,23 +41,27 @@ object Server2 {
 
     // ── Any server by index ──────────────────────────────────────────────────
 
-    fun movieUrlFor(index: Int, tmdbId: String?, subLang: String = ""): String? {
-        val id = digits(tmdbId) ?: return null
+    fun movieUrlFor(index: Int, tmdbId: String?, subLang: String = "", imdbId: String? = null): String? {
+        val id = digits(tmdbId)
         return when (servers.getOrNull(index)?.id) {
-            "s1" -> movieUrl(id, subLang)
-            "s2" -> "https://$HOST2/movie/$id?autoPlay=true"
+            "s1" -> id?.let { movieUrl(it, subLang) }
+            "s2" -> id?.let { "https://$HOST2/movie/$it?autoPlay=true" }
+            "s3" -> (imdbId ?: id)?.let { "https://$HOST3/embed/movie/$it${dsLang(subLang)}" }
             else -> null
         }
     }
 
-    fun tvUrlFor(index: Int, tmdbId: String?, season: Int, episode: Int, subLang: String = ""): String? {
-        val id = digits(tmdbId) ?: return null
+    fun tvUrlFor(index: Int, tmdbId: String?, season: Int, episode: Int, subLang: String = "", imdbId: String? = null): String? {
+        val id = digits(tmdbId)
         return when (servers.getOrNull(index)?.id) {
-            "s1" -> tvUrl(id, season, episode, subLang)
-            "s2" -> "https://$HOST2/tv/$id/$season/$episode?autoPlay=true"
+            "s1" -> id?.let { tvUrl(it, season, episode, subLang) }
+            "s2" -> id?.let { "https://$HOST2/tv/$it/$season/$episode?autoPlay=true" }
+            "s3" -> (imdbId ?: id)?.let { "https://$HOST3/embed/tv/$it/$season/$episode${dsLang(subLang)}" }
             else -> null
         }
     }
+
+    private fun dsLang(lang: String): String = if (lang.isBlank()) "" else "?ds_lang=$lang"
 
     // ── Page rules ───────────────────────────────────────────────────────────
 
@@ -69,6 +77,10 @@ object Server2 {
     /** The page that makes the video requests: its address must be the Referer of the video requests. */
     fun refererFor(pageUrl: String): String {
         val host = Uri.parse(pageUrl).host.orEmpty()
-        return if (host.startsWith("vidfast")) "https://vidfast.vc/" else "https://$HOST/"
+        return when {
+            host.startsWith("vidfast") -> "https://vidfast.vc/"
+            host.endsWith(HOST3) -> "https://$HOST3/"
+            else -> "https://$HOST/"
+        }
     }
 }

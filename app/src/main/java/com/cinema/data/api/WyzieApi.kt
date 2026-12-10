@@ -27,6 +27,7 @@ object WyzieApi {
                 val b = "https://sub.wyzie.ru/search".toHttpUrl().newBuilder()
                     .addQueryParameter("id", tmdbId)
                     .addQueryParameter("format", "srt")
+                    .addQueryParameter("encoding", "utf-8")
                 if (language.isNotBlank()) b.addQueryParameter("language", language)
                 if (season != null && episode != null) {
                     b.addQueryParameter("season", season.toString())
