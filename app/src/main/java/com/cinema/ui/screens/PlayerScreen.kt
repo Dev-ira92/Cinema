@@ -122,6 +122,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -159,6 +160,7 @@ import com.cinema.ui.theme.CinemaOnPrimary
 import com.cinema.ui.theme.CinemaPrimary
 import com.cinema.ui.theme.CinemaText
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
@@ -192,9 +194,12 @@ private val TOKEN_PLAYLIST = Regex("/pl/[^/?]+\\?")
 
 private val NOT_A_STREAM = Regex("manifest\\.vfm|\\.vfs|thumbs|/init-[^/]*\\.mp4|/seg(ment)?-\\d+|chunk-|\\.m4s|\\.vtt|\\.srt")
 
+private val SUB_QUERY_REGEX = Regex("[?&](format|type|ext)=(vtt|srt)|/(subtitles?|captions?|subs)/[^?]*\\.(vtt|srt)", RegexOption.IGNORE_CASE)
+
 internal fun isSubtitleUrl(url: String): Boolean {
     val l = url.lowercase()
-    return SUB_URL_REGEX.containsMatchIn(l) && !l.contains("thumbs") && !l.contains("preview")
+    if (l.contains("thumbs") || l.contains("preview") || l.contains("sprite")) return false
+    return SUB_URL_REGEX.containsMatchIn(l) || SUB_QUERY_REGEX.containsMatchIn(l)
 }
 
 internal fun isStreamUrl(url: String): Boolean {
@@ -370,6 +375,8 @@ private fun PlayerContent(
     val webView = remember { mutableStateOf<WebView?>(null) }
     var webMode by remember { mutableStateOf(interactive) }   // compatibility mode: show the embed page itself
     var autoFallbackDone by remember { mutableStateOf(false) }
+    // Rebuilds the media source (same item, same headers). Needed to apply a new video quality right away.
+    val sourceBuilder = remember { arrayOfNulls<() -> androidx.media3.exoplayer.source.MediaSource>(1) }
     val subs = remember { java.util.Collections.synchronizedList(mutableListOf<String>()) }
 
     // Auto-hide controls: one timer (a new interaction restarts it), never hides while seeking or in a menu.
@@ -410,6 +417,16 @@ private fun PlayerContent(
 
     // ── Start ExoPlayer ───────────────────────────────────────────────────
     @OptIn(UnstableApi::class)
+    /** Apply a new video quality immediately: a track override only changes what is loaded next. */
+    fun reloadForQuality() {
+        val b = sourceBuilder[0] ?: return
+        val pos = exoPlayer.currentPosition
+        val play = exoPlayer.playWhenReady
+        exoPlayer.setMediaSource(b(), pos)
+        exoPlayer.prepare()
+        exoPlayer.playWhenReady = play
+    }
+
     fun startPlayback(sUrl: String) {
         if (streamUrl != null) return
         streamUrl = sUrl
@@ -435,7 +452,7 @@ private fun PlayerContent(
             )
 
             // Extra subtitles by title id (user language first, then English).
-            val wyzie = run {
+            val wyzie = withTimeoutOrNull(4_000) {
                 val m = Regex("/(movie|tv)/(\\d+)(?:/(\\d+)/(\\d+))?").find(url)
                 if (m == null || direct) emptyList()
                 else {
@@ -445,7 +462,7 @@ private fun PlayerContent(
                     listOf(AppPrefs.subtitleLang(context), "en").filter { it.isNotBlank() }.distinct()
                         .flatMap { l -> com.cinema.data.api.WyzieApi.search(id, se, ep, l).take(2) }
                 }
-            }
+            } ?: emptyList()
 
             val prefLang = langKey(AppPrefs.subtitleLang(context))
             val subConfigs = subs.toList().distinct().take(8).mapIndexed { i, u ->
@@ -482,10 +499,12 @@ private fun PlayerContent(
                 .build()
 
             try {
-                exoPlayer.setMediaSource(
+                val build = {
                     DefaultMediaSourceFactory(DefaultDataSource.Factory(context, dataSourceFactory))
                         .createMediaSource(mediaItem)
-                )
+                }
+                sourceBuilder[0] = build
+                exoPlayer.setMediaSource(build())
                 exoPlayer.prepare()
                 webView.value?.let { w -> w.stopLoading(); w.loadUrl("about:blank"); w.onPause() }
                 showControls()
@@ -593,15 +612,21 @@ private fun PlayerContent(
                         exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters.buildUpon()
                             .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).build()
                     } else if (textGroups.none { it.isSelected }) {
-                        for (g in textGroups) {
-                            val idx = (0 until g.length).firstOrNull { langKey(g.getTrackFormat(it).language) == pref }
-                            if (idx != null) {
-                                exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters.buildUpon()
-                                    .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
-                                    .setOverrideForType(TrackSelectionOverride(g.mediaTrackGroup, idx))
-                                    .build()
-                                break
+                        // preferred language first, English as a fallback, otherwise the user picks from the menu
+                        for (want in listOf(pref, "en")) {
+                            var done = false
+                            for (g in textGroups) {
+                                val idx = (0 until g.length).firstOrNull { langKey(g.getTrackFormat(it).language) == want }
+                                if (idx != null) {
+                                    exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters.buildUpon()
+                                        .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+                                        .setOverrideForType(TrackSelectionOverride(g.mediaTrackGroup, idx))
+                                        .build()
+                                    done = true
+                                    break
+                                }
                             }
+                            if (done) break
                         }
                     }
                 }
@@ -1024,6 +1049,8 @@ private fun PlayerContent(
                                     onClick = {
                                         exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters.buildUpon()
                                             .clearOverridesOfType(C.TRACK_TYPE_VIDEO).build()
+                                        reloadForQuality()
+                                        gestureHint = GestureHint("کیفیت: خودکار", Icons.Rounded.Speed)
                                         showTracksMenu = false
                                     }
                                 )
@@ -1045,6 +1072,8 @@ private fun PlayerContent(
                                             exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters.buildUpon()
                                                 .setOverrideForType(TrackSelectionOverride(g.mediaTrackGroup, i))
                                                 .build()
+                                            reloadForQuality()
+                                            gestureHint = GestureHint("کیفیت: ${h}p", Icons.Rounded.Speed)
                                             showTracksMenu = false
                                         }
                                     )
@@ -1238,7 +1267,9 @@ private fun PlayerContent(
                         GlassIconButton(
                             icon = Icons.AutoMirrored.Rounded.ArrowBack,
                             contentDescription = "بازگشت",
-                            level = GlassLevel.OnImage,
+                            visualSize = 34.dp, iconSize = 18.dp,
+                            level = GlassLevel.Subtle,
+                            modifier = Modifier.alpha(0.85f),
                             onClick = { if (isFullscreen) isFullscreen = false else onBack() }
                         )
                         Text(
@@ -1251,14 +1282,18 @@ private fun PlayerContent(
                             GlassIconButton(
                                 icon = Icons.Rounded.Subtitles,
                                 contentDescription = "صدا و زیرنویس",
-                                level = GlassLevel.OnImage,
+                                visualSize = 34.dp, iconSize = 18.dp,
+                                level = GlassLevel.Subtle,
+                                modifier = Modifier.alpha(0.85f),
                                 onClick = { showTracksMenu = true }
                             )
                         }
                         GlassIconButton(
                             icon = if (isLocked) Icons.Rounded.Lock else Icons.Rounded.LockOpen,
                             contentDescription = if (isLocked) "باز کردن قفل" else "قفل کنترل‌ها",
-                            level = GlassLevel.OnImage,
+                            visualSize = 34.dp, iconSize = 18.dp,
+                            level = GlassLevel.Subtle,
+                            modifier = Modifier.alpha(0.85f),
                             selected = isLocked,
                             onClick = {
                                 isLocked = !isLocked
@@ -1274,14 +1309,15 @@ private fun PlayerContent(
                     if (!isLocked) {
                         Row(
                             modifier = Modifier.align(Alignment.Center),
-                            horizontalArrangement = Arrangement.spacedBy(28.dp),
+                            horizontalArrangement = Arrangement.spacedBy(36.dp),
                             verticalAlignment     = Alignment.CenterVertically
                         ) {
                             GlassIconButton(
                                 icon = Icons.Rounded.FastRewind,
                                 contentDescription = "عقب",
-                                visualSize = 44.dp, iconSize = 24.dp,
-                                level = GlassLevel.OnImage,
+                                visualSize = 38.dp, iconSize = 20.dp,
+                                level = GlassLevel.Subtle,
+                                modifier = Modifier.alpha(0.85f),
                                 onClick = {
                                     exoPlayer.seekTo((exoPlayer.currentPosition - seekSec * 1000L).coerceAtLeast(0))
                                     gestureHint = GestureHint("−${seekSec}s", Icons.Rounded.FastRewind, HintSide.Left)
@@ -1291,13 +1327,13 @@ private fun PlayerContent(
                             if (state is PlayerState.Buffering) {
                                 Box(
                                     modifier = Modifier
-                                        .size(64.dp)
-                                        .glassSurface(CircleShape, GlassLevel.Elevated),
+                                        .size(54.dp)
+                                        .glassSurface(CircleShape, GlassLevel.Normal),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     CircularProgressIndicator(
-                                        modifier = Modifier.size(30.dp),
-                                        strokeWidth = 3.dp,
+                                        modifier = Modifier.size(24.dp),
+                                        strokeWidth = 2.5.dp,
                                         color = CinemaPrimaryLight
                                     )
                                 }
@@ -1305,8 +1341,9 @@ private fun PlayerContent(
                                 GlassIconButton(
                                     icon = if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                                     contentDescription = "پخش یا توقف",
-                                    visualSize = 64.dp, iconSize = 36.dp,
-                                    level = GlassLevel.Elevated,
+                                    visualSize = 54.dp, iconSize = 28.dp,
+                                    level = GlassLevel.Normal,
+                                    modifier = Modifier.alpha(0.9f),
                                     onClick = {
                                         if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
                                         showControls()
@@ -1316,8 +1353,9 @@ private fun PlayerContent(
                             GlassIconButton(
                                 icon = Icons.Rounded.FastForward,
                                 contentDescription = "جلو",
-                                visualSize = 44.dp, iconSize = 24.dp,
-                                level = GlassLevel.OnImage,
+                                visualSize = 38.dp, iconSize = 20.dp,
+                                level = GlassLevel.Subtle,
+                                modifier = Modifier.alpha(0.85f),
                                 onClick = {
                                     exoPlayer.seekTo((exoPlayer.currentPosition + seekSec * 1000L).coerceAtMost(duration))
                                     gestureHint = GestureHint("+${seekSec}s", Icons.Rounded.FastForward, HintSide.Right)

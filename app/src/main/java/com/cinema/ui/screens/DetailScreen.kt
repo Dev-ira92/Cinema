@@ -230,8 +230,8 @@ fun DetailScreen(
     val subLang = remember { AppPrefs.subtitleLang(context) }
 
     fun urlFor(index: Int): String? =
-        if (item.isTv) Server2.tvUrlFor(index, item.tmdbId, selectedSeason, selectedEpisode, subLang)
-        else Server2.movieUrlFor(index, item.tmdbId, subLang)
+        if (item.isTv) Server2.tvUrlFor(index, item.tmdbId, selectedSeason, selectedEpisode, subLang, imdbId)
+        else Server2.movieUrlFor(index, item.tmdbId, subLang, imdbId)
     // The Download sheet always works on Server 1 (the only one whose video link can be extracted).
     val chosenServerUrl = if (source < torrentSource) urlFor(source) else null
     // The download sheet extracts the video link of the chosen server (server 1 when torrent is chosen).
@@ -630,7 +630,8 @@ fun DetailScreen(
             isTv = item.isTv,
             imdbId = imdbId,
             lookupDone = lookupDone,
-            watchUrl = watchUrl,
+            serverUrls = Server2.servers.indices.map { urlFor(it) },
+            initialServer = if (source < torrentSource) source else 0,
             playTitle = if (item.isTv) "${item.title} S${selectedSeason}E${selectedEpisode}" else item.title,
             onPlay = onPlay,
             onDismiss = { showDownload = false },
