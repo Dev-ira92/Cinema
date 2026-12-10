@@ -190,8 +190,16 @@ private data class GestureHint(
 
 private val TOKEN_PLAYLIST = Regex("/pl/[^/?]+\\?")
 
+private val NOT_A_STREAM = Regex("manifest\\.vfm|\\.vfs|thumbs|/init-[^/]*\\.mp4|/seg(ment)?-\\d+|chunk-|\\.m4s|\\.vtt|\\.srt")
+
+internal fun isSubtitleUrl(url: String): Boolean {
+    val l = url.lowercase()
+    return SUB_URL_REGEX.containsMatchIn(l) && !l.contains("thumbs") && !l.contains("preview")
+}
+
 internal fun isStreamUrl(url: String): Boolean {
     val l = url.lowercase()
+    if (NOT_A_STREAM.containsMatchIn(l)) return false
     return TOKEN_PLAYLIST.containsMatchIn(l) || l.contains(".m3u8") || l.contains(".mp4") ||
         l.contains(".mkv")  || l.contains(".ts?")  ||
         l.contains("manifest") || l.contains("playlist.m3u") ||
@@ -215,7 +223,7 @@ private fun formatTime(ms: Long): String {
 
 // ── JS Bridge ─────────────────────────────────────────────────────────────────
 
-private val SUB_URL_REGEX = Regex("\\.(vtt|srt|ass|ssa)(\\?|#|$)", RegexOption.IGNORE_CASE)
+internal val SUB_URL_REGEX = Regex("\\.(vtt|srt|ass|ssa)(\\?|#|$)", RegexOption.IGNORE_CASE)
 
 private fun langKey(code: String?): String {
     val c = code.orEmpty().lowercase()
@@ -412,19 +420,32 @@ private fun PlayerContent(
             if (!direct && subs.isEmpty()) delay(1500)
 
             // The tokenised streams of server 2 expect the embed page as referer.
-            val refHost = if (interactive) "nextgencloudfabric.com" else Server2.HOST
+            val referer = Server2.refererFor(url)
             val dataSourceFactory = OkHttpDataSource.Factory(
                 OkHttpClient.Builder().addInterceptor { chain ->
                     chain.proceed(
                         chain.request().newBuilder()
-                            .header("Referer", "https://$refHost/")
-                            .header("Origin",  "https://$refHost")
+                            .header("Referer", referer)
+                            .header("Origin",  referer.trimEnd('/'))
                             .header("User-Agent",
                                 "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/124.0 Safari/537.36")
                             .build()
                     )
                 }.build()
             )
+
+            // Extra subtitles by title id (user language first, then English).
+            val wyzie = run {
+                val m = Regex("/(movie|tv)/(\\d+)(?:/(\\d+)/(\\d+))?").find(url)
+                if (m == null || direct) emptyList()
+                else {
+                    val id = m.groupValues[2]
+                    val se = m.groupValues[3].toIntOrNull()
+                    val ep = m.groupValues[4].toIntOrNull()
+                    listOf(AppPrefs.subtitleLang(context), "en").filter { it.isNotBlank() }.distinct()
+                        .flatMap { l -> com.cinema.data.api.WyzieApi.search(id, se, ep, l).take(2) }
+                }
+            }
 
             val prefLang = langKey(AppPrefs.subtitleLang(context))
             val subConfigs = subs.toList().distinct().take(8).mapIndexed { i, u ->
@@ -444,10 +465,20 @@ private fun PlayerContent(
                     .build()
             }
 
+            val wyzieConfigs = wyzie.map { f ->
+                val lang = langKey(f.lang).ifBlank { null }
+                ExoMediaItem.SubtitleConfiguration.Builder(Uri.parse(f.url))
+                    .setMimeType(if (f.format == "vtt") MimeTypes.TEXT_VTT else MimeTypes.APPLICATION_SUBRIP)
+                    .setLanguage(lang)
+                    .setLabel(f.label)
+                    .setSelectionFlags(if (lang != null && lang == prefLang) C.SELECTION_FLAG_DEFAULT else 0)
+                    .build()
+            }
+
             val mediaItem = ExoMediaItem.Builder()
                 .setUri(Uri.parse(sUrl))
                 .apply { if (sUrl.contains(".m3u8") || TOKEN_PLAYLIST.containsMatchIn(sUrl)) setMimeType(MimeTypes.APPLICATION_M3U8) }
-                .setSubtitleConfigurations(subConfigs)
+                .setSubtitleConfigurations((subConfigs + wyzieConfigs).distinctBy { it.uri.toString() }.take(10))
                 .build()
 
             try {
@@ -664,7 +695,7 @@ private fun PlayerContent(
                             cacheMode = WebSettings.LOAD_DEFAULT
                         }
                         wv.addJavascriptInterface(JsBridge { foundUrl ->
-                            if (SUB_URL_REGEX.containsMatchIn(foundUrl)) subs.add(foundUrl)
+                            if (isSubtitleUrl(foundUrl) && !subs.contains(foundUrl)) subs.add(foundUrl)
                             if (isStreamUrl(foundUrl)) wv.post { startPlayback(foundUrl) }
                         }, "Cinema")
                         wv.webChromeClient = object : WebChromeClient() {}
@@ -678,6 +709,16 @@ private fun PlayerContent(
                                 val u = request?.url?.toString() ?: return false
                                 if (isStreamUrl(u)) { wv.post { startPlayback(u) }; return true }
                                 return false
+                            }
+
+                            // Every network request of the page (also from web workers and iframes).
+                            override fun shouldInterceptRequest(
+                                view: WebView?, request: WebResourceRequest?
+                            ): WebResourceResponse? {
+                                val u = request?.url?.toString() ?: return null
+                                if (isSubtitleUrl(u) && !subs.contains(u)) subs.add(u)
+                                if (isStreamUrl(u)) view?.post { startPlayback(u) }
+                                return null
                             }
                         }
                         webView.value = wv
@@ -959,7 +1000,7 @@ private fun PlayerContent(
                 contentAlignment = Alignment.Center
             ) {
                 GlassPanel(
-                    modifier = Modifier.padding(20.dp).widthIn(max = 620.dp),
+                    modifier = Modifier.padding(20.dp).widthIn(max = 840.dp),
                     level = GlassLevel.Overlay,
                     shape = CinemaShapes.xlarge
                 ) {
@@ -967,6 +1008,51 @@ private fun PlayerContent(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(16.dp)
                     ) {
+                        // Quality: the variants of an adaptive (HLS) stream
+                        Column(Modifier.weight(1f)) {
+                            Text("کیفیت", color = CinemaText, style = MaterialTheme.typography.titleMedium,
+                                modifier = Modifier.padding(bottom = 8.dp))
+                            Column(
+                                modifier = Modifier.heightIn(max = 260.dp).verticalScroll(rememberScrollState()),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                val pinned = exoPlayer.trackSelectionParameters.overrides.keys
+                                    .any { it.type == C.TRACK_TYPE_VIDEO }
+                                GlassOptionRow(
+                                    label = "خودکار",
+                                    selected = !pinned,
+                                    onClick = {
+                                        exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters.buildUpon()
+                                            .clearOverridesOfType(C.TRACK_TYPE_VIDEO).build()
+                                        showTracksMenu = false
+                                    }
+                                )
+                                val variants = buildList {
+                                    groups.forEach { g ->
+                                        if (g.type == C.TRACK_TYPE_VIDEO) {
+                                            for (i in 0 until g.length) {
+                                                val h = g.getTrackFormat(i).height
+                                                if (h > 0) add(Triple(g, i, h))
+                                            }
+                                        }
+                                    }
+                                }.sortedByDescending { it.third }.distinctBy { it.third }
+                                variants.forEach { (g, i, h) ->
+                                    GlassOptionRow(
+                                        label = "${h}p",
+                                        selected = pinned && g.isTrackSelected(i),
+                                        onClick = {
+                                            exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters.buildUpon()
+                                                .setOverrideForType(TrackSelectionOverride(g.mediaTrackGroup, i))
+                                                .build()
+                                            showTracksMenu = false
+                                        }
+                                    )
+                                }
+                                if (variants.isEmpty()) Text("کیفیت دیگری نیست", color = CinemaMuted,
+                                    style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
                         // Audio
                         Column(Modifier.weight(1f)) {
                             Text("صدا", color = CinemaText, style = MaterialTheme.typography.titleMedium,
@@ -1116,7 +1202,8 @@ private fun PlayerContent(
         if (streamUrl != null && state !is PlayerState.Error) {
             val hasTracks = remember(tracksTick) {
                 val g = exoPlayer.currentTracks.groups
-                g.count { it.type == C.TRACK_TYPE_AUDIO } > 1 || g.any { it.type == C.TRACK_TYPE_TEXT }
+                g.count { it.type == C.TRACK_TYPE_AUDIO } > 1 || g.any { it.type == C.TRACK_TYPE_TEXT } ||
+                    g.any { it.type == C.TRACK_TYPE_VIDEO && it.length > 1 }
             }
             val playing = state is PlayerState.Playing || state is PlayerState.Buffering
             AnimatedVisibility(
@@ -1425,7 +1512,7 @@ private fun CompatWebPlayer(
                         // Passive look at the page's requests (no script injection, so the captcha is untouched).
                         override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): WebResourceResponse? {
                             val u = request?.url?.toString() ?: return null
-                            if (SUB_URL_REGEX.containsMatchIn(u)) view?.post { onSubtitle(u) }
+                            if (isSubtitleUrl(u)) view?.post { onSubtitle(u) }
                             val isMaster = TOKEN_PLAYLIST.containsMatchIn(u) && !u.contains("/content/") &&
                                 !Regex("/pl/[^/?]+/[^/?]+").containsMatchIn(u)
                             if ((isMaster || u.contains(".m3u8")) && foundStream == null) view?.post { foundStream = u }

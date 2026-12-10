@@ -233,8 +233,11 @@ fun DetailScreen(
         if (item.isTv) Server2.tvUrlFor(index, item.tmdbId, selectedSeason, selectedEpisode, subLang)
         else Server2.movieUrlFor(index, item.tmdbId, subLang)
     // The Download sheet always works on Server 1 (the only one whose video link can be extracted).
-    val watchUrl = remember(item.tmdbId, item.isTv, selectedSeason, selectedEpisode, subLang) { urlFor(0) }
     val chosenServerUrl = if (source < torrentSource) urlFor(source) else null
+    // The download sheet extracts the video link of the chosen server (server 1 when torrent is chosen).
+    val watchUrl = remember(item.tmdbId, item.isTv, selectedSeason, selectedEpisode, subLang, source) {
+        urlFor(if (source < torrentSource) source else 0)
+    }
 
     val directors = remember(details) {
         if (item.isTv) {
@@ -478,13 +481,6 @@ fun DetailScreen(
                         loading = preparing,
                         modifier = Modifier.fillMaxWidth()
                     )
-                    if (source in 1 until torrentSource) {
-                        Text(
-                            "این سرور داخل یک صفحه باز می‌شود و ممکن است کپچا یا تبلیغ داشته باشد. اگر فیلم را نداشت، سرور دیگری را امتحان کنید.",
-                            color = CinemaHint, style = MaterialTheme.typography.bodySmall,
-                            textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth()
-                        )
-                    }
                     if (source == 0 && watchUrl == null) {
                         Text(
                             "پلیر این عنوان پیدا نشد.",

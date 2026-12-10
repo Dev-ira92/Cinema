@@ -133,6 +133,7 @@ private fun MainServerTab(ctx: Context, watchUrl: String?, title: String, onPlay
 
     LaunchedEffect(watchUrl, attempt) {
         if (watchUrl == null || extracted != null) return@LaunchedEffect
+        HlsDownloader.referer = Server2.refererFor(watchUrl)
         busy = true
         failed = false
         try {
@@ -214,7 +215,7 @@ private fun MainServerTab(ctx: Context, watchUrl: String?, title: String, onPlay
                     icon = Icons.Rounded.Download,
                     modifier = Modifier.fillMaxWidth(),
                     onClick = {
-                        val ok = enqueueFileDownload(ctx, url, title, "https://${Server2.HOST}")
+                        val ok = enqueueFileDownload(ctx, url, title, Server2.refererFor(watchUrl.orEmpty()))
                         toast(ctx, if (ok) "دانلود شروع شد (پیشرفت در اعلان)" else "دانلود شروع نشد")
                     }
                 )
