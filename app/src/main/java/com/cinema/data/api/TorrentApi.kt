@@ -88,24 +88,31 @@ object TorrentApi {
         season: Int?,
         episode: Int?,
         unit3dUrl: String? = null,
-        unit3dToken: String? = null
+        unit3dToken: String? = null,
+        enabledProviders: Set<String>? = null,
+        providerOrder: List<String>? = null
     ): TorrentSearchResponse? = coroutineScope {
         val query = buildQuery(title, year, isTv, season, episode)
         if (query.isBlank()) return@coroutineScope TorrentSearchResponse(emptyList(), emptyList())
 
-        val jobs = mutableListOf(
-            async(Dispatchers.IO) { sourceResult("Knaben") { searchKnaben(query) } },
-            async(Dispatchers.IO) { sourceResult("TorrentsCSV") { searchTorrentsCsv(query) } },
-            async(Dispatchers.IO) { sourceResult("The Pirate Bay") { searchApiBay(query) } },
-            async(Dispatchers.IO) { sourceResult("Nyaa") { searchNyaa(query) } }
-        )
-        if (!isTv && !imdbId.isNullOrBlank()) {
-            jobs += async(Dispatchers.IO) { sourceResult("YTS") { searchYts(imdbId, title) } }
+        val enabled = enabledProviders ?: setOf("knaben", "torrentscsv", "thepiratebay", "nyaa", "yts", "subsplease", "unit3d")
+        val order = providerOrder ?: listOf("knaben", "torrentscsv", "thepiratebay", "nyaa", "yts", "subsplease", "unit3d")
+        val jobs = mutableListOf<kotlinx.coroutines.Deferred<Triple<Boolean, List<TorrentOption>, String>>>()
+        order.forEach { provider ->
+            if (provider !in enabled) return@forEach
+            when (provider) {
+                "knaben" -> jobs += async(Dispatchers.IO) { sourceResult("Knaben") { searchKnaben(query) } }
+                "torrentscsv" -> jobs += async(Dispatchers.IO) { sourceResult("TorrentsCSV") { searchTorrentsCsv(query) } }
+                "thepiratebay" -> jobs += async(Dispatchers.IO) { sourceResult("The Pirate Bay") { searchApiBay(query) } }
+                "nyaa" -> jobs += async(Dispatchers.IO) { sourceResult("Nyaa") { searchNyaa(query) } }
+                "yts" -> if (!isTv && !imdbId.isNullOrBlank()) jobs += async(Dispatchers.IO) { sourceResult("YTS") { searchYts(imdbId, title) } }
+                "subsplease" -> if (isTv) jobs += async(Dispatchers.IO) { sourceResult("SubsPlease") { searchSubsPlease(query) } }
+                "unit3d" -> if (!unit3dUrl.isNullOrBlank() && !unit3dToken.isNullOrBlank()) {
+                    jobs += async(Dispatchers.IO) { sourceResult("UNIT3D") { searchUnit3d(unit3dUrl, unit3dToken, query, imdbId) } }
+                }
+            }
         }
-        // SubsPlease is an anime-only index. Query it for episodic searches, not movies.
-        if (isTv) {
-            jobs += async(Dispatchers.IO) { sourceResult("SubsPlease") { searchSubsPlease(query) } }
-        }
+        if (jobs.isEmpty()) return@coroutineScope TorrentSearchResponse(emptyList(), emptyList())
 
         val results = jobs.awaitAll()
         if (results.none { it.first }) return@coroutineScope null
@@ -115,6 +122,19 @@ object TorrentApi {
             .distinctBy { dedupeKey(it) }
             .map { rankOption(it, isTv) }
             .sortedWith(compareByDescending<TorrentOption> { it.score }
+                .thenBy { option ->
+                    val id = when (option.source) {
+                        "Knaben" -> "knaben"
+                        "TorrentsCSV" -> "torrentscsv"
+                        "The Pirate Bay" -> "thepiratebay"
+                        "Nyaa" -> "nyaa"
+                        "YTS" -> "yts"
+                        "SubsPlease" -> "subsplease"
+                        "UNIT3D" -> "unit3d"
+                        else -> ""
+                    }
+                    order.indexOf(id).let { if (it < 0) Int.MAX_VALUE else it }
+                }
                 .thenByDescending { it.seeds }
                 .thenBy { it.sizeBytes.takeIf { size -> size > 0L } ?: Long.MAX_VALUE })
             .take(80)
