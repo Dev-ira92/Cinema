@@ -17,7 +17,9 @@ object AppPrefs {
         // show_all: no CAM/TS penalty or filtering. exclude_cam: remove CAM/TS results.
         val camReleaseMode: String = CAM_MODE_PREFER_NON_CAM,
         val preferredAudioLanguage: String = "any",
-        val preferredSubtitleLanguage: String = "any"
+        val preferredSubtitleLanguage: String = "any",
+        val hdrMode: String = HDR_MODE_PREFER_HDR,
+        val preferAtmos: Boolean = false
     )
 
     val subtitleLanguages = listOf(
@@ -85,6 +87,14 @@ object AppPrefs {
     private const val KEY_PICK_CAM_RELEASE_MODE = "pick_cam_release_mode"
     private const val KEY_PICK_AUDIO_LANGUAGE = "pick_audio_language"
     private const val KEY_PICK_SUBTITLE_LANGUAGE = "pick_subtitle_language"
+
+    const val HDR_MODE_ANY = "any"
+    const val HDR_MODE_PREFER_HDR = "prefer_hdr"
+    const val HDR_MODE_PREFER_DV = "prefer_dv"
+    const val HDR_MODE_REQUIRE_HDR = "require_hdr"
+    const val HDR_MODE_REQUIRE_DV = "require_dv"
+    private const val KEY_PICK_HDR_MODE = "pick_hdr_mode"
+    private const val KEY_PICK_ATMOS = "pick_prefer_atmos"
 
     const val CAM_MODE_PREFER_NON_CAM = "prefer_non_cam"
     const val CAM_MODE_SHOW_ALL = "show_all"
@@ -347,7 +357,11 @@ object AppPrefs {
             preferredAudioLanguage = p.getString(KEY_PICK_AUDIO_LANGUAGE, "any")
                 ?.takeIf { it in PICK_LANGUAGE_CODES } ?: "any",
             preferredSubtitleLanguage = p.getString(KEY_PICK_SUBTITLE_LANGUAGE, "any")
-                ?.takeIf { it in PICK_LANGUAGE_CODES } ?: "any"
+                ?.takeIf { it in PICK_LANGUAGE_CODES } ?: "any",
+            hdrMode = p.getString(KEY_PICK_HDR_MODE, HDR_MODE_PREFER_HDR)
+                ?.takeIf { it in setOf(HDR_MODE_ANY, HDR_MODE_PREFER_HDR, HDR_MODE_PREFER_DV, HDR_MODE_REQUIRE_HDR, HDR_MODE_REQUIRE_DV) }
+                ?: HDR_MODE_PREFER_HDR,
+            preferAtmos = p.getBoolean(KEY_PICK_ATMOS, false)
         )
     }
 
@@ -362,6 +376,8 @@ object AppPrefs {
             } ?: CAM_MODE_PREFER_NON_CAM)
             .putString(KEY_PICK_AUDIO_LANGUAGE, rules.preferredAudioLanguage.takeIf { it in PICK_LANGUAGE_CODES } ?: "any")
             .putString(KEY_PICK_SUBTITLE_LANGUAGE, rules.preferredSubtitleLanguage.takeIf { it in PICK_LANGUAGE_CODES } ?: "any")
+            .putString(KEY_PICK_HDR_MODE, rules.hdrMode.takeIf { it in setOf(HDR_MODE_ANY, HDR_MODE_PREFER_HDR, HDR_MODE_PREFER_DV, HDR_MODE_REQUIRE_HDR, HDR_MODE_REQUIRE_DV) } ?: HDR_MODE_PREFER_HDR)
+            .putBoolean(KEY_PICK_ATMOS, rules.preferAtmos)
             .apply()
     }
 
