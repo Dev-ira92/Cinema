@@ -1,5 +1,7 @@
 package com.cinema.ui.screens
 
+import com.cinema.data.AppPrefs
+
 import com.cinema.ui.theme.CinemaBorder
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -384,7 +386,10 @@ private fun TorrentTab(
         busy = true
         searchResult = null
         try {
-            searchResult = TorrentApi.search(title, year, isTv, imdbId, season, episode)
+            searchResult = TorrentApi.search(
+                title, year, isTv, imdbId, season, episode,
+                AppPrefs.unit3dUrl(ctx), AppPrefs.unit3dToken(ctx)
+            )
         } finally {
             busy = false
         }

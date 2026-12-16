@@ -48,6 +48,9 @@ import androidx.compose.material.icons.rounded.Translate
 import androidx.compose.ui.draw.clip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Button
+import androidx.compose.material3.OutlinedButton
 import com.cinema.ui.components.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -104,7 +107,8 @@ private enum class SettingsPage(val title: String) {
     Playback("پخش"),
     Appearance("ظاهر"),
     Storage("حافظه و داده"),
-    About("درباره")
+    About("درباره"),
+    Trackers("منابع تورنت")
 }
 
 private enum class SettingsSheet { AppLang, TranslateLang, ContentLang, SubtitleLang, Speed }
@@ -161,6 +165,7 @@ fun SettingsScreen(onBack: () -> Unit, onAccountClick: () -> Unit = {}) {
                         SettingsPage.Appearance -> AppearancePage()
                         SettingsPage.Storage -> StoragePage()
                         SettingsPage.About -> AboutPage()
+                        SettingsPage.Trackers -> TrackersPage()
                     }
                     Spacer(Modifier.height(16.dp))
                 }
@@ -204,6 +209,7 @@ private fun HubPage(onOpen: (SettingsPage) -> Unit, onAccount: () -> Unit) {
     CategoryCard(Icons.Rounded.PlayArrow, "پخش", "سرعت پیش‌فرض: $speedLabel") { onOpen(SettingsPage.Playback) }
     CategoryCard(Icons.Rounded.Palette, "ظاهر", "اندازه پوستر: $sizeLabel") { onOpen(SettingsPage.Appearance) }
     CategoryCard(Icons.Rounded.Storage, "حافظه و داده", "فیلم‌های دانلودشده، حافظه پنهان و بازنشانی") { onOpen(SettingsPage.Storage) }
+    CategoryCard(Icons.Rounded.Movie, "منابع تورنت", "اتصال به Tracker خصوصی UNIT3D") { onOpen(SettingsPage.Trackers) }
     CategoryCard(Icons.Rounded.Info, "درباره", "نسخه Cinema") { onOpen(SettingsPage.About) }
 }
 
@@ -298,6 +304,69 @@ private fun LanguagePage() {
             }
         }
         else -> Unit
+    }
+}
+
+// ── Torrent trackers ─────────────────────────────────────────────────────────
+
+@Composable
+private fun TrackersPage() {
+    val context = LocalContext.current
+    var trackerUrl by rememberSaveable { mutableStateOf(AppPrefs.unit3dUrl(context)) }
+    var apiToken by rememberSaveable { mutableStateOf(AppPrefs.unit3dToken(context)) }
+    var showToken by rememberSaveable { mutableStateOf(false) }
+
+    GlassSettingsGroup("اتصال UNIT3D") {
+        Text(
+            "آدرس اصلی Tracker و API Token حساب خود را وارد کن. اطلاعات فقط در حافظه خصوصی برنامه ذخیره می‌شوند. آدرس باید HTTPS باشد.",
+            color = CinemaHint,
+            style = MaterialTheme.typography.bodySmall,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
+        )
+        OutlinedTextField(
+            value = trackerUrl,
+            onValueChange = { trackerUrl = it },
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+            label = { Text("آدرس Tracker (مثلاً https://tracker.example)") },
+            singleLine = true
+        )
+        OutlinedTextField(
+            value = apiToken,
+            onValueChange = { apiToken = it },
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+            label = { Text("UNIT3D API Token") },
+            singleLine = true,
+            visualTransformation = if (showToken) androidx.compose.ui.text.input.VisualTransformation.None else androidx.compose.ui.text.input.PasswordVisualTransformation(),
+            trailingIcon = {
+                androidx.compose.material3.TextButton(onClick = { showToken = !showToken }) {
+                    Text(if (showToken) "مخفی" else "نمایش")
+                }
+            }
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Button(
+                onClick = {
+                    val cleanUrl = trackerUrl.trim().trimEnd('/')
+                    val valid = runCatching { java.net.URI(cleanUrl).let { it.scheme == "https" && !it.host.isNullOrBlank() } }.getOrDefault(false)
+                    if (!valid) Toast.makeText(context, "آدرس HTTPS معتبر وارد کن", Toast.LENGTH_SHORT).show()
+                    else if (apiToken.isBlank()) Toast.makeText(context, "API Token را وارد کن", Toast.LENGTH_SHORT).show()
+                    else {
+                        AppPrefs.setUnit3dCredentials(context, cleanUrl, apiToken)
+                        Toast.makeText(context, "تنظیمات UNIT3D ذخیره شد", Toast.LENGTH_SHORT).show()
+                    }
+                }, modifier = Modifier.weight(1f)
+            ) { Text("ذخیره") }
+            OutlinedButton(
+                onClick = {
+                    trackerUrl = ""; apiToken = ""
+                    AppPrefs.setUnit3dCredentials(context, "", "")
+                    Toast.makeText(context, "اتصال UNIT3D پاک شد", Toast.LENGTH_SHORT).show()
+                }, modifier = Modifier.weight(1f)
+            ) { Text("پاک‌کردن") }
+        }
     }
 }
 
