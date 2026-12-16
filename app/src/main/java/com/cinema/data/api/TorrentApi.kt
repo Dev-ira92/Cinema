@@ -1,6 +1,7 @@
 package com.cinema.data.api
 
 import android.net.Uri
+import android.util.Xml
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -11,6 +12,8 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
+import org.xmlpull.v1.XmlPullParser
+import java.io.StringReader
 import java.util.Locale
 import java.util.concurrent.TimeUnit
 
@@ -50,8 +53,9 @@ data class TorrentSearchResponse(
  * Multi-source torrent search. Providers are queried independently so one unavailable
  * index does not prevent results from the others being shown.
  *
- * Supported public providers: YTS (movies with IMDb ID), Knaben, TorrentsCSV and APIBay.
- * This class only discovers releases; the existing jlibtorrent engine remains responsible
+ * Supported public providers: YTS (movies with IMDb ID), Knaben, TorrentsCSV, APIBay,
+ * Nyaa (RSS) and SubsPlease (anime JSON API). This class only discovers releases;
+ * the existing jlibtorrent engine remains responsible
  * for streaming the selected magnet.
  */
 object TorrentApi {
@@ -89,10 +93,15 @@ object TorrentApi {
         val jobs = mutableListOf(
             async(Dispatchers.IO) { sourceResult("Knaben") { searchKnaben(query) } },
             async(Dispatchers.IO) { sourceResult("TorrentsCSV") { searchTorrentsCsv(query) } },
-            async(Dispatchers.IO) { sourceResult("The Pirate Bay") { searchApiBay(query) } }
+            async(Dispatchers.IO) { sourceResult("The Pirate Bay") { searchApiBay(query) } },
+            async(Dispatchers.IO) { sourceResult("Nyaa") { searchNyaa(query) } }
         )
         if (!isTv && !imdbId.isNullOrBlank()) {
             jobs += async(Dispatchers.IO) { sourceResult("YTS") { searchYts(imdbId, title) } }
+        }
+        // SubsPlease is an anime-only index. Query it for episodic searches, not movies.
+        if (isTv) {
+            jobs += async(Dispatchers.IO) { sourceResult("SubsPlease") { searchSubsPlease(query) } }
         }
 
         val results = jobs.awaitAll()
@@ -210,6 +219,105 @@ object TorrentApi {
                 name, "The Pirate Bay", item.optInt("seeders"), item.optInt("leechers"),
                 bytes, magnet(hash, name)
             )
+        }
+        return out
+    }
+
+    /** Nyaa's public RSS search feed. Swarm counts and info-hash are supplied by the feed. */
+    private fun searchNyaa(query: String): List<TorrentOption> {
+        val url = okhttp3.HttpUrl.Builder()
+            .scheme("https").host("nyaa.si")
+            .addQueryParameter("page", "rss")
+            .addQueryParameter("q", query)
+            .addQueryParameter("c", "1_0")
+            .addQueryParameter("f", "0")
+            .build()
+        val request = Request.Builder().url(url).get().header("User-Agent", USER_AGENT).build()
+        val xml = client.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) error("HTTP ${response.code}")
+            response.body?.string().orEmpty()
+        }
+        val parser = Xml.newPullParser()
+        parser.setInput(StringReader(xml))
+        val out = mutableListOf<TorrentOption>()
+        var event = parser.eventType
+        var inItem = false
+        var currentTag = ""
+        var name = ""
+        var hash = ""
+        var seeds = 0
+        var leechers = 0
+        var bytes = 0L
+        while (event != XmlPullParser.END_DOCUMENT) {
+            when (event) {
+                XmlPullParser.START_TAG -> {
+                    val tag = parser.name.substringAfter(':')
+                    if (tag.equals("item", true)) {
+                        inItem = true
+                        name = ""; hash = ""; seeds = 0; leechers = 0; bytes = 0L
+                    }
+                    if (inItem) currentTag = tag
+                }
+                XmlPullParser.TEXT, XmlPullParser.CDSECT -> if (inItem) {
+                    val value = parser.text.orEmpty().trim()
+                    when (currentTag.lowercase(Locale.ROOT)) {
+                        "title" -> if (value.isNotBlank()) name = value
+                        "infohash" -> if (value.isNotBlank()) hash = value
+                        "seeders" -> seeds = value.toIntOrNull() ?: seeds
+                        "leechers" -> leechers = value.toIntOrNull() ?: leechers
+                        "size" -> bytes = value.toLongOrNull() ?: bytes
+                    }
+                }
+                XmlPullParser.END_TAG -> {
+                    val tag = parser.name.substringAfter(':')
+                    if (tag.equals("item", true) && inItem) {
+                        if (name.isNotBlank() && hash.matches(Regex("(?i)[a-f0-9]{32,40}"))) {
+                            out += option(name, "Nyaa", seeds, leechers, bytes, magnet(hash, name))
+                        }
+                        inItem = false
+                        currentTag = ""
+                    } else if (inItem && currentTag == tag) currentTag = ""
+                }
+            }
+            event = parser.next()
+        }
+        return out
+    }
+
+    /** SubsPlease JSON API; it does not publish swarm counts, so none are fabricated. */
+    private fun searchSubsPlease(query: String): List<TorrentOption> {
+        val url = okhttp3.HttpUrl.Builder()
+            .scheme("https").host("subsplease.org").addPathSegments("api/")
+            .addQueryParameter("f", "search")
+            .addQueryParameter("s", query)
+            .addQueryParameter("tz", "UTC")
+            .build()
+        val request = Request.Builder().url(url).get().header("User-Agent", USER_AGENT).build()
+        val root = executeJsonObject(request)
+        val results = root.optJSONObject("results") ?: JSONObject()
+        val out = mutableListOf<TorrentOption>()
+        val keys = results.keys()
+        while (keys.hasNext()) {
+            val item = results.optJSONObject(keys.next()) ?: continue
+            val show = item.optString("show").ifBlank { item.optString("title") }
+            val episode = item.optString("episode")
+            val downloads = item.optJSONArray("downloads") ?: continue
+            for (i in 0 until downloads.length()) {
+                val download = downloads.optJSONObject(i) ?: continue
+                if (download.optString("res") != "1080") continue
+                val link = download.optString("magnet").takeIf { it.startsWith("magnet:?", true) } ?: continue
+                val uri = Uri.parse(link)
+                val displayName = uri.getQueryParameter("dn")
+                    ?: listOf(show, episode.takeIf { it.isNotBlank() }?.let { "- $it" }, "1080p")
+                        .filterNotNull().joinToString(" ")
+                val sizeBytes = uri.getQueryParameter("xl")?.toLongOrNull() ?: 0L
+                out += TorrentOption(
+                    quality = "1080P", type = "SubsPlease", size = formatSize(sizeBytes),
+                    seeds = 0, magnet = link, source = "SubsPlease", title = displayName,
+                    sizeBytes = sizeBytes,
+                    warnings = listOf("اطلاعات سید و لیچر توسط منبع ارائه نمی‌شود")
+                )
+            }
         }
         return out
     }
