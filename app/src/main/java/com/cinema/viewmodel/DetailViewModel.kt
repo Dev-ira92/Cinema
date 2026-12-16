@@ -121,7 +121,7 @@ class DetailViewModel : ViewModel() {
         }
     }
 
-    fun toggleTranslation() {
+    fun toggleTranslation(targetLang: String) {
         val current = _state.value
         val text    = current.overview ?: return
 
@@ -135,7 +135,7 @@ class DetailViewModel : ViewModel() {
 
         viewModelScope.launch {
             try {
-                val translated = TranslateApi.toPersian(text)
+                val translated = TranslateApi.translate(text, targetLang)
                 _state.update {
                     it.copy(translating = false, translation = translated, showTranslation = true)
                 }
