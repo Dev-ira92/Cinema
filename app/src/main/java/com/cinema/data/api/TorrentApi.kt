@@ -85,7 +85,9 @@ object TorrentApi {
         isTv: Boolean,
         imdbId: String?,
         season: Int?,
-        episode: Int?
+        episode: Int?,
+        unit3dUrl: String? = null,
+        unit3dToken: String? = null
     ): TorrentSearchResponse? = coroutineScope {
         val query = buildQuery(title, year, isTv, season, episode)
         if (query.isBlank()) return@coroutineScope TorrentSearchResponse(emptyList(), emptyList())
@@ -318,6 +320,47 @@ object TorrentApi {
                     warnings = listOf("اطلاعات سید و لیچر توسط منبع ارائه نمی‌شود")
                 )
             }
+        }
+        return out
+    }
+
+    /** Search a user-configured UNIT3D tracker through its documented JSON API. */
+    private fun searchUnit3d(baseUrl: String, apiToken: String, query: String, imdbId: String?): List<TorrentOption> {
+        val normalized = baseUrl.trim().trimEnd('/')
+        val parsed = okhttp3.HttpUrl.parse(normalized) ?: error("Invalid UNIT3D URL")
+        if (parsed.scheme() != "https") error("UNIT3D tracker must use HTTPS")
+        val url = parsed.newBuilder()
+            .addPathSegments("api/torrents/filter")
+            .addQueryParameter("name", query)
+            .addQueryParameter("perPage", "50")
+            .addQueryParameter("sortField", "seeders")
+            .addQueryParameter("sortDirection", "desc")
+            .apply { if (!imdbId.isNullOrBlank()) addQueryParameter("imdbId", imdbId.removePrefix("tt")) }
+            .build()
+        val request = Request.Builder().url(url).get()
+            .header("Accept", "application/json")
+            .header("Authorization", "Bearer $apiToken")
+            .header("User-Agent", USER_AGENT)
+            .build()
+        val root = executeJsonObject(request)
+        val data = root.optJSONArray("data") ?: JSONArray()
+        val out = mutableListOf<TorrentOption>()
+        for (i in 0 until data.length()) {
+            val item = data.optJSONObject(i) ?: continue
+            val attrs = item.optJSONObject("attributes") ?: item
+            val name = attrs.optString("name").trim()
+            if (name.isBlank()) continue
+            // UNIT3D's API commonly exposes an authenticated .torrent download URL rather
+            // than a public magnet. Only add a result when the API also supplies a hash/magnet.
+            val existingMagnet = attrs.optString("magnet_link").ifBlank { attrs.optString("magnet") }
+            val hash = listOf("info_hash", "infohash", "hash").firstNotNullOfOrNull { key ->
+                attrs.optString(key).takeIf { value -> value.matches(Regex("(?i)^[a-f0-9]{40}$")) }
+            }
+            val magnetLink = existingMagnet.takeIf { it.startsWith("magnet:", true) }
+                ?: hash?.let { magnet(it, name) }
+                ?: continue
+            val bytes = attrs.optLong("size", attrs.optLong("size_bytes", 0L))
+            out += option(name, "UNIT3D", attrs.optInt("seeders"), attrs.optInt("leechers"), bytes, magnetLink)
         }
         return out
     }
