@@ -209,7 +209,7 @@ private fun HubPage(onOpen: (SettingsPage) -> Unit, onAccount: () -> Unit) {
     CategoryCard(Icons.Rounded.PlayArrow, "پخش", "سرعت پیش‌فرض: $speedLabel") { onOpen(SettingsPage.Playback) }
     CategoryCard(Icons.Rounded.Palette, "ظاهر", "اندازه پوستر: $sizeLabel") { onOpen(SettingsPage.Appearance) }
     CategoryCard(Icons.Rounded.Storage, "حافظه و داده", "فیلم‌های دانلودشده، حافظه پنهان و بازنشانی") { onOpen(SettingsPage.Storage) }
-    CategoryCard(Icons.Rounded.Movie, "منابع تورنت", "اتصال به Tracker خصوصی UNIT3D") { onOpen(SettingsPage.Trackers) }
+    CategoryCard(Icons.Rounded.Movie, "منابع تورنت", "UNIT3D، Jackett، Prowlarr و اولویت منابع") { onOpen(SettingsPage.Trackers) }
     CategoryCard(Icons.Rounded.Info, "درباره", "نسخه Cinema") { onOpen(SettingsPage.About) }
 }
 
@@ -317,6 +317,12 @@ private fun TrackersPage() {
     var showToken by rememberSaveable { mutableStateOf(false) }
     var providerOrder by remember { mutableStateOf(AppPrefs.torrentProviderOrder(context)) }
     var enabledProviders by remember { mutableStateOf(AppPrefs.enabledTorrentProviders(context)) }
+    var jackettUrl by rememberSaveable { mutableStateOf(AppPrefs.jackettUrl(context)) }
+    var jackettKey by rememberSaveable { mutableStateOf(AppPrefs.jackettApiKey(context)) }
+    var showJackettKey by rememberSaveable { mutableStateOf(false) }
+    var prowlarrUrl by rememberSaveable { mutableStateOf(AppPrefs.prowlarrUrl(context)) }
+    var prowlarrKey by rememberSaveable { mutableStateOf(AppPrefs.prowlarrApiKey(context)) }
+    var showProwlarrKey by rememberSaveable { mutableStateOf(false) }
 
     GlassSettingsGroup("اتصال UNIT3D") {
         Text(
@@ -371,6 +377,54 @@ private fun TrackersPage() {
         }
     }
 
+    GlassSettingsGroup("اتصال Jackett") {
+        Text("آدرس سرور Jackett و API Key را وارد کن. آدرس باید HTTPS باشد؛ مسیر پایه سرور را در صورت نیاز حفظ کن.",
+            color = CinemaHint, style = MaterialTheme.typography.bodySmall,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp))
+        OutlinedTextField(value = jackettUrl, onValueChange = { jackettUrl = it },
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+            label = { Text("آدرس Jackett (مثلاً https://server.example)") }, singleLine = true)
+        OutlinedTextField(value = jackettKey, onValueChange = { jackettKey = it },
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp), label = { Text("Jackett API Key") },
+            singleLine = true,
+            visualTransformation = if (showJackettKey) androidx.compose.ui.text.input.VisualTransformation.None else androidx.compose.ui.text.input.PasswordVisualTransformation(),
+            trailingIcon = { androidx.compose.material3.TextButton(onClick = { showJackettKey = !showJackettKey }) { Text(if (showJackettKey) "مخفی" else "نمایش") } })
+        Row(Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(onClick = {
+                val clean = jackettUrl.trim().trimEnd('/')
+                val valid = runCatching { java.net.URI(clean).let { it.scheme == "https" && !it.host.isNullOrBlank() } }.getOrDefault(false)
+                if (!valid) Toast.makeText(context, "آدرس HTTPS معتبر وارد کن", Toast.LENGTH_SHORT).show()
+                else if (jackettKey.isBlank()) Toast.makeText(context, "API Key را وارد کن", Toast.LENGTH_SHORT).show()
+                else { AppPrefs.setJackettCredentials(context, clean, jackettKey); Toast.makeText(context, "تنظیمات Jackett ذخیره شد", Toast.LENGTH_SHORT).show() }
+            }, modifier = Modifier.weight(1f)) { Text("ذخیره") }
+            OutlinedButton(onClick = { jackettUrl = ""; jackettKey = ""; AppPrefs.setJackettCredentials(context, "", ""); Toast.makeText(context, "اتصال Jackett پاک شد", Toast.LENGTH_SHORT).show() }, modifier = Modifier.weight(1f)) { Text("پاک‌کردن") }
+        }
+    }
+
+    GlassSettingsGroup("اتصال Prowlarr") {
+        Text("آدرس سرور Prowlarr و API Key را وارد کن. آدرس باید HTTPS باشد.",
+            color = CinemaHint, style = MaterialTheme.typography.bodySmall,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp))
+        OutlinedTextField(value = prowlarrUrl, onValueChange = { prowlarrUrl = it },
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+            label = { Text("آدرس Prowlarr (مثلاً https://server.example)") }, singleLine = true)
+        OutlinedTextField(value = prowlarrKey, onValueChange = { prowlarrKey = it },
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp), label = { Text("Prowlarr API Key") },
+            singleLine = true,
+            visualTransformation = if (showProwlarrKey) androidx.compose.ui.text.input.VisualTransformation.None else androidx.compose.ui.text.input.PasswordVisualTransformation(),
+            trailingIcon = { androidx.compose.material3.TextButton(onClick = { showProwlarrKey = !showProwlarrKey }) { Text(if (showProwlarrKey) "مخفی" else "نمایش") } })
+        Row(Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(onClick = {
+                val clean = prowlarrUrl.trim().trimEnd('/')
+                val valid = runCatching { java.net.URI(clean).let { it.scheme == "https" && !it.host.isNullOrBlank() } }.getOrDefault(false)
+                if (!valid) Toast.makeText(context, "آدرس HTTPS معتبر وارد کن", Toast.LENGTH_SHORT).show()
+                else if (prowlarrKey.isBlank()) Toast.makeText(context, "API Key را وارد کن", Toast.LENGTH_SHORT).show()
+                else { AppPrefs.setProwlarrCredentials(context, clean, prowlarrKey); Toast.makeText(context, "تنظیمات Prowlarr ذخیره شد", Toast.LENGTH_SHORT).show() }
+            }, modifier = Modifier.weight(1f)) { Text("ذخیره") }
+            OutlinedButton(onClick = { prowlarrUrl = ""; prowlarrKey = ""; AppPrefs.setProwlarrCredentials(context, "", ""); Toast.makeText(context, "اتصال Prowlarr پاک شد", Toast.LENGTH_SHORT).show() }, modifier = Modifier.weight(1f)) { Text("پاک‌کردن") }
+        }
+    }
+
     GlassSettingsGroup("مدیریت منابع جست‌وجو") {
         Text(
             "منابعی را که می‌خواهی در جست‌وجو استفاده شوند روشن یا خاموش کن. با دکمه‌های بالا و پایین، اولویت هر منبع را تغییر بده. تنظیمات به‌صورت خودکار ذخیره می‌شوند.",
@@ -381,7 +435,12 @@ private fun TrackersPage() {
             val provider = AppPrefs.torrentProviders.firstOrNull { it.id == id } ?: return@forEachIndexed
             GlassSettingsRow(
                 icon = Icons.Rounded.Tune, title = provider.label,
-                subtitle = if (id == "unit3d") "فقط با اتصال و API Token معتبر" else "اولویت ${index + 1}",
+                subtitle = when (id) {
+                    "unit3d" -> "فقط با اتصال و API Token معتبر"
+                    "jackett" -> "فقط با آدرس سرور و API Key معتبر"
+                    "prowlarr" -> "فقط با آدرس سرور و API Key معتبر"
+                    else -> "اولویت ${index + 1}"
+                },
                 trailing = {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                         androidx.compose.material3.TextButton(enabled = index > 0, onClick = {
