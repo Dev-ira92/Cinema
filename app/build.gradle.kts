@@ -88,6 +88,10 @@ dependencies {
     // 2.1.3.0 is still "unreleased" upstream (not on Maven); 2.0.15.3 is the latest published release.
     implementation("com.frostwire:jlibtorrent-android:2.0.15.3")
     implementation("androidx.media3:media3-ui:1.3.1")
+    // On-device subtitle translation (offline once the ~30 MB language model is downloaded)
+    implementation("com.google.mlkit:translate:17.0.3")
+
+    testImplementation("junit:junit:4.13.2")
     implementation("androidx.media3:media3-datasource-okhttp:1.3.1")
 
     debugImplementation("androidx.compose.ui:ui-tooling")
