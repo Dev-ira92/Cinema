@@ -656,6 +656,18 @@ object TorrentApi {
         }
         if (option.seeds == 0) warnings += "بدون سید"
         score += when (codec) { "AV1" -> 5; "HEVC" -> 4; "H.264" -> 2; else -> 0 }
+
+        // Language tags in release names are not universal. Only adjust ranking when
+        // the release explicitly identifies an audio/subtitle language; unknown tags
+        // never cause a release to be hidden or penalized.
+        val audioLanguage = detectReleaseLanguage(text, subtitle = false)
+        val subtitleLanguage = detectReleaseLanguage(text, subtitle = true)
+        if (rules.preferredAudioLanguage != "any" && audioLanguage != "unknown") {
+            score += if (audioLanguage == rules.preferredAudioLanguage) 16 else -5
+        }
+        if (rules.preferredSubtitleLanguage != "any" && subtitleLanguage != "unknown") {
+            score += if (subtitleLanguage == rules.preferredSubtitleLanguage) 12 else -4
+        }
         if (hdr.isNotBlank()) score += if (rules.preferHdr) 10 else 2
         // A preferred resolution changes ranking, never removes other quality levels.
         when (rules.preferredResolution) {
@@ -703,6 +715,39 @@ object TorrentApi {
             score = score.coerceIn(0, 100),
             warnings = warnings
         )
+    }
+
+    /** Detect only explicit language labels, keeping unknown releases neutral. */
+    private fun detectReleaseLanguage(text: String, subtitle: Boolean): String {
+        val value = text.uppercase(Locale.ROOT)
+        val markers = if (subtitle) {
+            listOf(
+                "fa" to Regex("\\b(PERSIAN|FARSI|FAS)\\s*(SUB|SUBS|SUBTITLE|SUBTITLES)\\b|\\b(SUB|SUBS|SUBTITLE|SUBTITLES)\\s*(PERSIAN|FARSI|FAS)\\b"),
+                "en" to Regex("\\b(ENGLISH|ENG)\\s*(SUB|SUBS|SUBTITLE|SUBTITLES)\\b|\\b(SUB|SUBS|SUBTITLE|SUBTITLES)\\s*(ENGLISH|ENG)\\b"),
+                "ar" to Regex("\\b(ARABIC|ARA)\\s*(SUB|SUBS|SUBTITLE|SUBTITLES)\\b|\\b(SUB|SUBS|SUBTITLE|SUBTITLES)\\s*(ARABIC|ARA)\\b"),
+                "tr" to Regex("\\b(TURKISH|TUR)\\s*(SUB|SUBS|SUBTITLE|SUBTITLES)\\b|\\b(SUB|SUBS|SUBTITLE|SUBTITLES)\\s*(TURKISH|TUR)\\b"),
+                "ja" to Regex("\\b(JAPANESE|JPN)\\s*(SUB|SUBS|SUBTITLE|SUBTITLES)\\b|\\b(SUB|SUBS|SUBTITLE|SUBTITLES)\\s*(JAPANESE|JPN)\\b"),
+                "fr" to Regex("\\b(FRENCH|FRA)\\s*(SUB|SUBS|SUBTITLE|SUBTITLES)\\b|\\b(SUB|SUBS|SUBTITLE|SUBTITLES)\\s*(FRENCH|FRA)\\b"),
+                "de" to Regex("\\b(GERMAN|DEU)\\s*(SUB|SUBS|SUBTITLE|SUBTITLES)\\b|\\b(SUB|SUBS|SUBTITLE|SUBTITLES)\\s*(GERMAN|DEU)\\b"),
+                "ru" to Regex("\\b(RUSSIAN|RUS)\\s*(SUB|SUBS|SUBTITLE|SUBTITLES)\\b|\\b(SUB|SUBS|SUBTITLE|SUBTITLES)\\s*(RUSSIAN|RUS)\\b"),
+                "es" to Regex("\\b(SPANISH|SPA)\\s*(SUB|SUBS|SUBTITLE|SUBTITLES)\\b|\\b(SUB|SUBS|SUBTITLE|SUBTITLES)\\s*(SPANISH|SPA)\\b"),
+                "hi" to Regex("\\b(HINDI|HIN)\\s*(SUB|SUBS|SUBTITLE|SUBTITLES)\\b|\\b(SUB|SUBS|SUBTITLE|SUBTITLES)\\s*(HINDI|HIN)\\b")
+            )
+        } else {
+            listOf(
+                "fa" to Regex("\\b(PERSIAN|FARSI|FAS)[ ._-]*(DUB|DUBBED|AUDIO)\\b|\\b(DUB|DUBBED)[ ._-]*(PERSIAN|FARSI|FAS)\\b"),
+                "en" to Regex("\\b(ENGLISH|ENG)[ ._-]*(DUB|DUBBED|AUDIO)\\b|\\b(DUB|DUBBED)[ ._-]*(ENGLISH|ENG)\\b"),
+                "ar" to Regex("\\b(ARABIC|ARA)[ ._-]*(DUB|DUBBED|AUDIO)\\b|\\b(DUB|DUBBED)[ ._-]*(ARABIC|ARA)\\b"),
+                "tr" to Regex("\\b(TURKISH|TUR)[ ._-]*(DUB|DUBBED|AUDIO)\\b|\\b(DUB|DUBBED)[ ._-]*(TURKISH|TUR)\\b"),
+                "ja" to Regex("\\b(JAPANESE|JPN)[ ._-]*(DUB|DUBBED|AUDIO)\\b|\\b(DUB|DUBBED)[ ._-]*(JAPANESE|JPN)\\b"),
+                "fr" to Regex("\\b(FRENCH|FRA)[ ._-]*(DUB|DUBBED|AUDIO)\\b|\\b(DUB|DUBBED)[ ._-]*(FRENCH|FRA)\\b"),
+                "de" to Regex("\\b(GERMAN|DEU)[ ._-]*(DUB|DUBBED|AUDIO)\\b|\\b(DUB|DUBBED)[ ._-]*(GERMAN|DEU)\\b"),
+                "ru" to Regex("\\b(RUSSIAN|RUS)[ ._-]*(DUB|DUBBED|AUDIO)\\b|\\b(DUB|DUBBED)[ ._-]*(RUSSIAN|RUS)\\b"),
+                "es" to Regex("\\b(SPANISH|SPA)[ ._-]*(DUB|DUBBED|AUDIO)\\b|\\b(DUB|DUBBED)[ ._-]*(SPANISH|SPA)\\b"),
+                "hi" to Regex("\\b(HINDI|HIN)[ ._-]*(DUB|DUBBED|AUDIO)\\b|\\b(DUB|DUBBED)[ ._-]*(HINDI|HIN)\\b")
+            )
+        }
+        return markers.firstOrNull { (_, regex) -> regex.containsMatchIn(value) }?.first ?: "unknown"
     }
 
     private fun dedupeKey(option: TorrentOption): String {
