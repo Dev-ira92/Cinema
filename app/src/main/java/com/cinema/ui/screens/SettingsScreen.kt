@@ -468,10 +468,17 @@ private fun TrackersPage() {
             color = CinemaHint, style = MaterialTheme.typography.bodySmall,
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp))
         GlassSettingsRow(
-            icon = Icons.Rounded.Tune, title = "کیفیت ترجیحی", subtitle = "کیفیت انتخاب‌شده امتیاز بیشتری می‌گیرد",
-            value = pickRules.preferredResolution, onClick = {
-                val values = listOf("2160p", "1080p", "720p")
-                val next = values[(values.indexOf(pickRules.preferredResolution) + 1).mod(values.size)]
+            icon = Icons.Rounded.Tune, title = "کیفیت ترجیحی",
+            subtitle = "کیفیت انتخابی در رتبه‌بندی اولویت می‌گیرد؛ کیفیت‌های دیگر حذف نمی‌شوند",
+            value = when (pickRules.preferredResolution) {
+                "2160p" -> "4K · 2160p"
+                "1080p" -> "Full HD · 1080p"
+                "720p" -> "HD · 720p"
+                else -> "خودکار · همه کیفیت‌ها"
+            }, onClick = {
+                val values = listOf("1080p", "2160p", "720p", "auto")
+                val current = values.indexOf(pickRules.preferredResolution).let { if (it < 0) 0 else it }
+                val next = values[(current + 1).mod(values.size)]
                 pickRules = pickRules.copy(preferredResolution = next); AppPrefs.setPickRules(context, pickRules)
             }
         )
