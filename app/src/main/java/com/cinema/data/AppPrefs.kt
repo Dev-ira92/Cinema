@@ -8,6 +8,15 @@ object AppPrefs {
     data class SubtitleLanguage(val code: String, val label: String)
     data class ContentLanguage(val code: String, val label: String, val flag: String)
     data class PlaybackSpeed(val value: Float, val label: String)
+    data class PickRules(
+        val preferredResolution: String = "1080p",
+        val minimumSeeds: Int = 5,
+        val maximumSizeGb: Int = 0,
+        val preferHdr: Boolean = true,
+        // prefer_non_cam: rank theatrical releases higher without hiding CAM/TS.
+        // show_all: no CAM/TS penalty or filtering. exclude_cam: remove CAM/TS results.
+        val camReleaseMode: String = CAM_MODE_PREFER_NON_CAM
+    )
 
     val subtitleLanguages = listOf(
         SubtitleLanguage("fa", "فارسی"),
@@ -66,6 +75,16 @@ object AppPrefs {
     private const val KEY_JACKETT_KEY      = "jackett_api_key"
     private const val KEY_PROWLARR_URL     = "prowlarr_base_url"
     private const val KEY_PROWLARR_KEY    = "prowlarr_api_key"
+    private const val KEY_PICK_RESOLUTION = "pick_preferred_resolution"
+    private const val KEY_PICK_MIN_SEEDS = "pick_minimum_seeds"
+    private const val KEY_PICK_MAX_SIZE = "pick_maximum_size_gb"
+    private const val KEY_PICK_HDR = "pick_prefer_hdr"
+    private const val KEY_PICK_EXCLUDE_CAM = "pick_exclude_cam" // Legacy key; retained for safe upgrade compatibility.
+    private const val KEY_PICK_CAM_RELEASE_MODE = "pick_cam_release_mode"
+
+    const val CAM_MODE_PREFER_NON_CAM = "prefer_non_cam"
+    const val CAM_MODE_SHOW_ALL = "show_all"
+    const val CAM_MODE_EXCLUDE = "exclude_cam"
 
     private fun prefs(context: Context) =
         context.applicationContext.getSharedPreferences(FILE, Context.MODE_PRIVATE)
@@ -307,6 +326,33 @@ object AppPrefs {
 
     fun enabledTorrentProviders(context: Context): Set<String> =
         torrentProviders.filter { isTorrentProviderEnabled(context, it.id) }.map { it.id }.toSet()
+
+
+    // ── Torrent Pick Rules ─────────────────────────────────────────────────
+    fun pickRules(context: Context): PickRules {
+        val p = prefs(context)
+        return PickRules(
+            preferredResolution = p.getString(KEY_PICK_RESOLUTION, "1080p") ?: "1080p",
+            minimumSeeds = p.getInt(KEY_PICK_MIN_SEEDS, 5).coerceIn(0, 100),
+            maximumSizeGb = p.getInt(KEY_PICK_MAX_SIZE, 0).coerceIn(0, 200),
+            preferHdr = p.getBoolean(KEY_PICK_HDR, true),
+            camReleaseMode = p.getString(KEY_PICK_CAM_RELEASE_MODE, CAM_MODE_PREFER_NON_CAM)
+                ?.takeIf { it in setOf(CAM_MODE_PREFER_NON_CAM, CAM_MODE_SHOW_ALL, CAM_MODE_EXCLUDE) }
+                ?: CAM_MODE_PREFER_NON_CAM
+        )
+    }
+
+    fun setPickRules(context: Context, rules: PickRules) {
+        prefs(context).edit()
+            .putString(KEY_PICK_RESOLUTION, rules.preferredResolution)
+            .putInt(KEY_PICK_MIN_SEEDS, rules.minimumSeeds.coerceIn(0, 100))
+            .putInt(KEY_PICK_MAX_SIZE, rules.maximumSizeGb.coerceIn(0, 200))
+            .putBoolean(KEY_PICK_HDR, rules.preferHdr)
+            .putString(KEY_PICK_CAM_RELEASE_MODE, rules.camReleaseMode.takeIf {
+                it in setOf(CAM_MODE_PREFER_NON_CAM, CAM_MODE_SHOW_ALL, CAM_MODE_EXCLUDE)
+            } ?: CAM_MODE_PREFER_NON_CAM)
+            .apply()
+    }
 
     // ── Reset ─────────────────────────────────────────────────────────────
     /** Resets every user setting to its default. The fixed TMDB key is not a setting and is unaffected. */
