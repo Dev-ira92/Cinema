@@ -6,6 +6,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -327,8 +328,8 @@ object TorrentApi {
     /** Search a user-configured UNIT3D tracker through its documented JSON API. */
     private fun searchUnit3d(baseUrl: String, apiToken: String, query: String, imdbId: String?): List<TorrentOption> {
         val normalized = baseUrl.trim().trimEnd('/')
-        val parsed = okhttp3.HttpUrl.parse(normalized) ?: error("Invalid UNIT3D URL")
-        if (parsed.scheme() != "https") error("UNIT3D tracker must use HTTPS")
+        val parsed = normalized.toHttpUrlOrNull() ?: error("Invalid UNIT3D URL")
+        if (parsed.scheme != "https") error("UNIT3D tracker must use HTTPS")
         val url = parsed.newBuilder()
             .addPathSegments("api/torrents/filter")
             .addQueryParameter("name", query)
