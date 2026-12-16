@@ -229,11 +229,11 @@ class ExploreViewModel : ViewModel() {
 
         // Tabs that are not loaded yet pick the rows up in ensureTab().
         if (HomeTab.MOVIES in loadedTabs) {
-            _state.update { s -> s.copy(movieRails = m.map { Rail(it.key, it.title) } + s.movieRails.filterNot { it.key.startsWith("fy_") }) }
+            _state.update { s -> s.copy(movieRails = m.map { Rail<MediaItem>(it.key, it.title) } + s.movieRails.filterNot { it.key.startsWith("fy_") }) }
             m.forEach { loadRail(HomeTab.MOVIES, it) }
         }
         if (HomeTab.TV in loadedTabs) {
-            _state.update { s -> s.copy(tvRails = t.map { Rail(it.key, it.title) } + s.tvRails.filterNot { it.key.startsWith("fy_") }) }
+            _state.update { s -> s.copy(tvRails = t.map { Rail<MediaItem>(it.key, it.title) } + s.tvRails.filterNot { it.key.startsWith("fy_") }) }
             t.forEach { loadRail(HomeTab.TV, it) }
         }
     }
