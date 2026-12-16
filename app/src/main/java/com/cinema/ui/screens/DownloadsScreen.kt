@@ -58,6 +58,7 @@ import java.util.Locale
 fun DownloadsScreen(onPlay: (uri: String, title: String) -> Unit) {
     val context = LocalContext.current
     val progress by HlsDownloader.state.collectAsState()
+    val queuedTitles by HlsDownloader.queueTitles.collectAsState()
     var refresh by remember { mutableIntStateOf(0) }
     var files by remember { mutableStateOf<List<DownloadedFile>?>(null) }
     var confirmAll by remember { mutableStateOf(false) }
@@ -127,6 +128,32 @@ fun DownloadsScreen(onPlay: (uri: String, title: String) -> Unit) {
                                 contentDescription = if (p.finished || p.error != null) "بستن" else "لغو دانلود",
                                 visualSize = 36.dp, iconSize = 18.dp, level = GlassLevel.Subtle,
                                 onClick = { if (p.finished || p.error != null) HlsDownloader.clear() else HlsDownloader.cancel() }
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (queuedTitles.isNotEmpty()) {
+                item(key = "queue_header") {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("صف دانلود", color = CinemaText, style = MaterialTheme.typography.titleMedium,
+                            modifier = Modifier.weight(1f))
+                        GlassChip("خالی کردن صف", false, { HlsDownloader.clearQueue() })
+                    }
+                }
+                items(queuedTitles.size, key = { "queued_$it" }) { index ->
+                    GlassPanel(level = GlassLevel.Subtle) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Column(Modifier.weight(1f)) {
+                                Text(queuedTitles[index], color = CinemaText, style = MaterialTheme.typography.bodyMedium,
+                                    maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                Text("در انتظار دانلود", color = CinemaHint, style = MaterialTheme.typography.bodySmall)
+                            }
+                            GlassIconButton(
+                                icon = Icons.Rounded.Close, contentDescription = "حذف از صف",
+                                visualSize = 34.dp, iconSize = 17.dp, level = GlassLevel.Subtle,
+                                onClick = { HlsDownloader.removeQueued(index) }
                             )
                         }
                     }
