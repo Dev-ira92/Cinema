@@ -33,6 +33,7 @@ data class TorrentOption(
     val resolution: String = "نامشخص",
     val codec: String = "نامشخص",
     val hdr: String = "",
+    val audioFormat: String = "",
     val releaseGroup: String = "",
     val score: Int = 0,
     val warnings: List<String> = emptyList()
@@ -135,7 +136,9 @@ object TorrentApi {
             .map { rankOption(it, isTv, pickRules) }
             .filter { option ->
                 !(pickRules.camReleaseMode == AppPrefs.CAM_MODE_EXCLUDE && option.warnings.any { it.contains("پرده‌ای") }) &&
-                    (pickRules.maximumSizeGb <= 0 || option.sizeBytes <= 0L || option.sizeBytes <= pickRules.maximumSizeGb.toLong() * 1024L * 1024L * 1024L)
+                    (pickRules.maximumSizeGb <= 0 || option.sizeBytes <= 0L || option.sizeBytes <= pickRules.maximumSizeGb.toLong() * 1024L * 1024L * 1024L) &&
+                    (pickRules.hdrMode != AppPrefs.HDR_MODE_REQUIRE_HDR || option.hdr.isNotBlank()) &&
+                    (pickRules.hdrMode != AppPrefs.HDR_MODE_REQUIRE_DV || option.hdr == "Dolby Vision")
             }
             .sortedWith(compareByDescending<TorrentOption> { it.score }
                 .thenBy { option ->
@@ -629,6 +632,10 @@ object TorrentApi {
             Regex("\\b(HDR)\\b").containsMatchIn(text) -> "HDR"
             else -> ""
         }
+        val audioFormat = when {
+            Regex("\\b(DOLBY[ ._-]?ATMOS|ATMOS)\\b").containsMatchIn(text) -> "Dolby Atmos"
+            else -> ""
+        }
         val group = Regex("-([A-Z0-9][A-Z0-9._-]{1,24})$").find(name.trim())?.groupValues?.getOrNull(1).orEmpty()
         val warnings = mutableListOf<String>()
         val camLike = Regex("\\b(CAM|HDCAM|HDTS|TS|TELESYNC|TELECINE|WORKPRINT)\\b").containsMatchIn(text)
@@ -668,7 +675,13 @@ object TorrentApi {
         if (rules.preferredSubtitleLanguage != "any" && subtitleLanguage != "unknown") {
             score += if (subtitleLanguage == rules.preferredSubtitleLanguage) 12 else -4
         }
-        if (hdr.isNotBlank()) score += if (rules.preferHdr) 10 else 2
+        when (rules.hdrMode) {
+            AppPrefs.HDR_MODE_PREFER_HDR -> if (hdr.isNotBlank()) score += 10
+            AppPrefs.HDR_MODE_PREFER_DV -> score += if (hdr == "Dolby Vision") 16 else if (hdr == "HDR") 5 else 0
+            AppPrefs.HDR_MODE_ANY, AppPrefs.HDR_MODE_REQUIRE_HDR, AppPrefs.HDR_MODE_REQUIRE_DV -> Unit
+        }
+        if (rules.preferAtmos && audioFormat == "Dolby Atmos") score += 12
+        // Strict HDR modes are filtered after merging; preference modes only affect ranking.
         // A preferred resolution changes ranking, never removes other quality levels.
         when (rules.preferredResolution) {
             "2160p" -> score += if (resolution == "2160p") 22 else if (resolution == "1080p") -6 else -10
@@ -711,6 +724,7 @@ object TorrentApi {
             resolution = resolution,
             codec = codec,
             hdr = hdr,
+            audioFormat = audioFormat,
             releaseGroup = group,
             score = score.coerceIn(0, 100),
             warnings = warnings
