@@ -54,6 +54,12 @@ object AppPrefs {
     private const val KEY_SHOW_REMAINING   = "show_remaining"
     private const val KEY_AUTO_FULLSCREEN  = "auto_fullscreen"
     private const val KEY_SOURCE           = "play_source"
+    private const val KEY_APP_LANG         = "app_lang"
+    private const val KEY_TRANSLATE_LANG   = "translate_lang"
+    private const val KEY_PROFILE_NAME     = "profile_name"
+    private const val KEY_FAV_GENRES       = "profile_fav_genres"
+    private const val KEY_FAV_ACTOR_ID     = "profile_fav_actor_id"
+    private const val KEY_FAV_ACTOR_NAME   = "profile_fav_actor_name"
 
     private fun prefs(context: Context) =
         context.applicationContext.getSharedPreferences(FILE, Context.MODE_PRIVATE)
@@ -175,10 +181,46 @@ object AppPrefs {
         prefs(context).edit().putInt(KEY_SOURCE, v.coerceIn(0, 20)).apply()
     }
 
+    // ── App language (whole UI) ───────────────────────────────────────────
+    fun appLang(context: Context): String = prefs(context).getString(KEY_APP_LANG, "fa") ?: "fa"
+
+    fun setAppLang(context: Context, code: String) {
+        prefs(context).edit().putString(KEY_APP_LANG, code).apply()
+    }
+
+    /** Language that overviews and biographies are translated into (the "translate" button). */
+    fun translateLang(context: Context): String = prefs(context).getString(KEY_TRANSLATE_LANG, "fa") ?: "fa"
+
+    fun setTranslateLang(context: Context, code: String) {
+        prefs(context).edit().putString(KEY_TRANSLATE_LANG, code).apply()
+    }
+
+    // ── Account / profile ─────────────────────────────────────────────────
+    fun profileName(context: Context): String = prefs(context).getString(KEY_PROFILE_NAME, "") ?: ""
+
+    /** Favourite genres, stored by their English name (stable, see ExploreData.genres). */
+    fun favGenres(context: Context): List<String> =
+        (prefs(context).getString(KEY_FAV_GENRES, "") ?: "").split(",").map { it.trim() }.filter { it.isNotEmpty() }
+
+    fun favActorId(context: Context): Int = prefs(context).getInt(KEY_FAV_ACTOR_ID, 0)
+    fun favActorName(context: Context): String = prefs(context).getString(KEY_FAV_ACTOR_NAME, "") ?: ""
+
+    fun saveProfile(context: Context, name: String, genres: List<String>, actorId: Int, actorName: String) {
+        prefs(context).edit()
+            .putString(KEY_PROFILE_NAME, name.trim())
+            .putString(KEY_FAV_GENRES, genres.joinToString(","))
+            .putInt(KEY_FAV_ACTOR_ID, actorId)
+            .putString(KEY_FAV_ACTOR_NAME, actorName)
+            .apply()
+    }
+
     // ── Reset ─────────────────────────────────────────────────────────────
     /** Resets every user setting to its default. The fixed TMDB key is not a setting and is unaffected. */
     fun resetAll(context: Context) {
         prefs(context).edit().clear().apply()
         UiPrefs.load(context)
+        UserProfile.load(context)
+        I18n.reload(context)
+        com.cinema.ui.theme.AppTheme.load(context)
     }
 }
