@@ -1,6 +1,7 @@
 package com.cinema.data.api
 
 import android.net.Uri
+import com.cinema.data.AppPrefs
 import android.util.Xml
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -94,7 +95,8 @@ object TorrentApi {
         jackettUrl: String? = null,
         jackettApiKey: String? = null,
         prowlarrUrl: String? = null,
-        prowlarrApiKey: String? = null
+        prowlarrApiKey: String? = null,
+        pickRules: AppPrefs.PickRules = AppPrefs.PickRules()
     ): TorrentSearchResponse? = coroutineScope {
         val query = buildQuery(title, year, isTv, season, episode)
         if (query.isBlank()) return@coroutineScope TorrentSearchResponse(emptyList(), emptyList())
@@ -130,7 +132,11 @@ object TorrentApi {
         val merged = results.flatMap { it.second }
             .filter { it.magnet.startsWith("magnet:?", ignoreCase = true) }
             .distinctBy { dedupeKey(it) }
-            .map { rankOption(it, isTv) }
+            .map { rankOption(it, isTv, pickRules) }
+            .filter { option ->
+                !(pickRules.camReleaseMode == AppPrefs.CAM_MODE_EXCLUDE && option.warnings.any { it.contains("پرده‌ای") }) &&
+                    (pickRules.maximumSizeGb <= 0 || option.sizeBytes <= 0L || option.sizeBytes <= pickRules.maximumSizeGb.toLong() * 1024L * 1024L * 1024L)
+            }
             .sortedWith(compareByDescending<TorrentOption> { it.score }
                 .thenBy { option ->
                     val id = when (option.source) {
@@ -600,7 +606,7 @@ object TorrentApi {
     }
 
     /** Extract release metadata and assign a balanced quality/availability score. */
-    private fun rankOption(option: TorrentOption, isTv: Boolean): TorrentOption {
+    private fun rankOption(option: TorrentOption, isTv: Boolean, rules: AppPrefs.PickRules): TorrentOption {
         val name = option.title
         val text = "$name ${option.quality} ${option.type}".uppercase(Locale.ROOT)
         val resolution = when {
@@ -650,7 +656,12 @@ object TorrentApi {
         }
         if (option.seeds == 0) warnings += "بدون سید"
         score += when (codec) { "AV1" -> 5; "HEVC" -> 4; "H.264" -> 2; else -> 0 }
-        if (hdr.isNotBlank()) score += 2
+        if (hdr.isNotBlank()) score += if (rules.preferHdr) 10 else 2
+        if (resolution == rules.preferredResolution) score += 15
+        if (rules.minimumSeeds > 0 && option.seeds < rules.minimumSeeds) {
+            score -= 12
+            warnings += "سید کمتر از حداقل انتخاب‌شده"
+        }
         if (option.leechers > 0 && option.seeds > 0 && option.leechers > option.seeds * 3) score -= 3
 
         val gib = option.sizeBytes / (1024.0 * 1024.0 * 1024.0)
@@ -672,7 +683,11 @@ object TorrentApi {
                 warnings += "حجم غیرمعمول برای این کیفیت"
             }
         }
-        if (camLike) score -= 35
+        when (rules.camReleaseMode) {
+            AppPrefs.CAM_MODE_PREFER_NON_CAM -> if (camLike) score -= 35
+            AppPrefs.CAM_MODE_SHOW_ALL -> Unit
+            AppPrefs.CAM_MODE_EXCLUDE -> Unit // Removed by the shared post-merge filter above.
+        }
         if (Regex("\\b(REMUX)\\b").containsMatchIn(text)) score += 3
         return option.copy(
             resolution = resolution,
