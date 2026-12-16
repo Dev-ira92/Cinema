@@ -396,8 +396,22 @@ private fun PlayerContent(
             AppPrefs.subtitleLang(context).takeIf { it.isNotBlank() }?.let { lang ->
                 trackSelectionParameters = trackSelectionParameters.buildUpon()
                     .setPreferredTextLanguage(lang)
+                    .setSelectUndeterminedTextLanguage(true)
                     .build()
             }
+            // Diagnostics: a subtitle file that fails to download/parse is otherwise silent.
+            addAnalyticsListener(object : androidx.media3.exoplayer.analytics.AnalyticsListener {
+                override fun onLoadError(
+                    eventTime: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime,
+                    loadEventInfo: androidx.media3.exoplayer.source.LoadEventInfo,
+                    mediaLoadData: androidx.media3.exoplayer.source.MediaLoadData,
+                    error: java.io.IOException,
+                    wasCanceled: Boolean
+                ) {
+                    if (mediaLoadData.trackType == C.TRACK_TYPE_TEXT)
+                        android.util.Log.w("CinemaSubs", "subtitle load failed: ${loadEventInfo.uri.host} ${error}")
+                }
+            })
         }
     }
 
@@ -711,6 +725,14 @@ private fun PlayerContent(
                             }
                             if (done) break
                         }
+                        // Neither the preferred language nor English found: show the first subtitle track
+                        // instead of leaving the user with nothing.
+                        if (exoPlayer.trackSelectionParameters.overrides.keys.none { it.type == C.TRACK_TYPE_TEXT }) {
+                            exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters.buildUpon()
+                                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+                                .setOverrideForType(TrackSelectionOverride(textGroups.first().mediaTrackGroup, 0))
+                                .build()
+                        }
                     }
                 }
             }
@@ -938,6 +960,14 @@ private fun PlayerContent(
                             player        = exoPlayer
                             useController = false   // ما کنترل سفارشی داریم
                             resizeMode    = AspectRatioFrameLayout.RESIZE_MODE_FIT
+                            subtitleView?.apply {
+                                setApplyEmbeddedStyles(false)
+                                setStyle(androidx.media3.ui.CaptionStyleCompat(
+                                    android.graphics.Color.WHITE, 0x99000000.toInt(), android.graphics.Color.TRANSPARENT,
+                                    androidx.media3.ui.CaptionStyleCompat.EDGE_TYPE_OUTLINE, android.graphics.Color.BLACK, null))
+                                setFractionalTextSize(0.0533f)
+                                setBottomPaddingFraction(0.12f)
+                            }
                         }
                     },
                     update = { pv ->
