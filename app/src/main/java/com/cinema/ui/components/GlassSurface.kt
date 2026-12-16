@@ -29,6 +29,7 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import com.cinema.data.UiPrefs
+import com.cinema.ui.theme.AppTheme
 import com.cinema.ui.theme.CinemaBackground
 import com.cinema.ui.theme.CinemaPrimary
 import com.cinema.ui.theme.CinemaPrimaryDeep
@@ -46,20 +47,21 @@ import com.cinema.ui.theme.CinemaSpacing
  */
 enum class GlassLevel { Subtle, Normal, Elevated, OnImage, Overlay }
 
-// Brushes are created once (no per-recomposition allocations).
-private val FillSubtle   = Brush.verticalGradient(listOf(Color(0x0FFFFFFF), Color(0x08FFFFFF)))
-private val FillNormal   = Brush.verticalGradient(listOf(Color(0x1CFFFFFF), Color(0x0EFFFFFF)))
-private val FillElevated = Brush.verticalGradient(listOf(Color(0x2AFFFFFF), Color(0x14FFFFFF)))
-private val FillOnImage  = Brush.verticalGradient(listOf(Color(0x9907080D), Color(0xB307080D)))
-private val FillOverlay  = Brush.verticalGradient(listOf(Color(0xF51C2030), Color(0xF5121521)))
+// The brushes belong to the selected theme (created once per theme, see Palette).
+private val FillSubtle: Brush get() = AppTheme.palette.fillSubtle
+private val FillNormal: Brush get() = AppTheme.palette.fillNormal
+private val FillElevated: Brush get() = AppTheme.palette.fillElevated
+private val FillOnImage: Brush get() = AppTheme.palette.fillOnImage
+private val FillOverlay: Brush get() = AppTheme.palette.fillOverlay
 
 /** Soft top highlight → faint bottom edge: reads as light hitting a glass rim. */
-val GlassBorderBrush: Brush = Brush.verticalGradient(listOf(Color(0x47FFFFFF), Color(0x10FFFFFF)))
-val GlassSelectedFill: Brush = Brush.horizontalGradient(
-    listOf(CinemaPrimaryDeep.copy(alpha = 0.80f), CinemaPrimary.copy(alpha = 0.70f))
-)
-val GlassSelectedBorder: Brush = Brush.verticalGradient(listOf(Color(0xAAC9BFFF), Color(0x407B61FF)))
-val GlassPrimaryGradient: Brush = Brush.horizontalGradient(listOf(CinemaPrimaryDeep, CinemaPrimary))
+val GlassBorderBrush: Brush get() = AppTheme.palette.borderBrush
+val GlassSelectedFill: Brush
+    get() = Brush.horizontalGradient(
+        listOf(CinemaPrimaryDeep.copy(alpha = 0.80f), CinemaPrimary.copy(alpha = 0.70f))
+    )
+val GlassSelectedBorder: Brush get() = AppTheme.palette.selectedBorder
+val GlassPrimaryGradient: Brush get() = Brush.horizontalGradient(listOf(CinemaPrimaryDeep, CinemaPrimary))
 
 /** Translucent fill + fine light border. Shadows are intentionally not used on translucent layers. */
 fun Modifier.glassSurface(

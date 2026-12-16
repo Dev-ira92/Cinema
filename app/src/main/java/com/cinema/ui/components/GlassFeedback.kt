@@ -1,5 +1,8 @@
 package com.cinema.ui.components
 
+import com.cinema.ui.theme.CinemaHint
+import com.cinema.ui.theme.CinemaCard
+import com.cinema.ui.theme.CinemaBorder
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -32,7 +35,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.Text
+import com.cinema.ui.components.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -73,12 +76,12 @@ fun Modifier.shimmer(shape: Shape = CinemaShapes.medium): Modifier = composed {
     )
     this
         .clip(shape)
-        .background(Color(0x0FFFFFFF))
+        .background(CinemaBorder.copy(alpha = 0.5f))
         .drawBehind {
             val start = progress * size.width
             drawRect(
                 Brush.linearGradient(
-                    colors = listOf(Color.Transparent, Color(0x22FFFFFF), Color.Transparent),
+                    colors = listOf(Color.Transparent, CinemaBorder, Color.Transparent),
                     start = Offset(start, 0f),
                     end = Offset(start + size.width * 0.6f, size.height * 0.3f)
                 )
@@ -268,14 +271,14 @@ fun GlassBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
         shape = CinemaShapes.sheetTop,
-        containerColor = Color(0xF5141726),
+        containerColor = CinemaCard.copy(alpha = 0.97f),
         scrimColor = Color(0x99000000),
         dragHandle = {
             Box(
                 Modifier
                     .padding(top = 12.dp, bottom = 8.dp)
                     .size(width = 40.dp, height = 4.dp)
-                    .background(Color(0x55FFFFFF), CinemaShapes.pill)
+                    .background(CinemaHint, CinemaShapes.pill)
             )
         }
     ) {

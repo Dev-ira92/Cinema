@@ -1,5 +1,6 @@
 package com.cinema.ui.components
 
+import com.cinema.ui.theme.CinemaBorder
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
@@ -33,7 +34,7 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
+import com.cinema.ui.components.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -76,7 +77,7 @@ fun GlassSearchBar(
     var focused by remember { mutableStateOf(false) }
     val focusManager = LocalFocusManager.current
     val borderColor by animateColorAsState(
-        targetValue = if (focused) CinemaPrimaryLight else Color(0x33FFFFFF),
+        targetValue = if (focused) CinemaPrimaryLight else CinemaBorder,
         animationSpec = tween(180),
         label = "searchBorder"
     )
@@ -147,7 +148,7 @@ fun GlassSearchBar(
                 Box(
                     modifier = Modifier
                         .size(24.dp)
-                        .background(Color(0x26FFFFFF), CircleShape),
+                        .background(CinemaBorder, CircleShape),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(

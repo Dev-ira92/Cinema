@@ -1,5 +1,7 @@
 package com.cinema.ui.components
 
+import com.cinema.ui.theme.CinemaCard
+import com.cinema.ui.theme.CinemaElevated
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -19,7 +21,7 @@ import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
+import com.cinema.ui.components.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -48,7 +50,7 @@ import com.cinema.ui.theme.CinemaShapes
 import com.cinema.ui.theme.CinemaText
 
 // Poster placeholder: shown while the image loads and when it fails (the image is drawn on top).
-private val PosterFallback = Brush.verticalGradient(listOf(Color(0xFF1B1F31), Color(0xFF10121C)))
+private val PosterFallback: Brush get() = Brush.verticalGradient(listOf(CinemaElevated, CinemaCard))
 
 @Composable
 fun GlassRatingBadge(rating: String, modifier: Modifier = Modifier) {
@@ -178,11 +180,14 @@ fun GlassPersonCard(
     photoUrl: String?,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    width: Dp = 100.dp
+    width: Dp = railItemWidth(),
+    fillWidth: Boolean = false
 ) {
+    // Same width as a poster tile (follows the "poster size" setting), so people and posters line up.
+    val photoSize = width * 0.66f
     Column(
         modifier = modifier
-            .width(width)
+            .let { if (fillWidth) it.fillMaxWidth() else it.width(width) }
             .pressable(pressedScale = 0.95f, onClick = onClick)
             .glassSurface(CinemaShapes.medium, GlassLevel.Subtle)
             .padding(horizontal = 8.dp, vertical = 12.dp),
@@ -191,7 +196,7 @@ fun GlassPersonCard(
     ) {
         Box(
             modifier = Modifier
-                .size(68.dp)
+                .size(photoSize)
                 .background(PosterFallback, CircleShape)
                 .border(1.2.dp, GlassBorderBrush, CircleShape)
                 .clip(CircleShape),
@@ -262,5 +267,40 @@ fun GlassSectionHeader(
             modifier = Modifier.weight(1f)
         )
         trailing?.invoke()
+    }
+}
+
+
+/**
+ * Text-only tile for categories (genres, rating bands). Same width and 2:3 shape as a poster,
+ * so it lines up with every other tile in rails and grids.
+ */
+@Composable
+fun CategoryTile(title: String, subtitle: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .aspectRatio(2f / 3f)
+            .pressable(pressedScale = 0.96f, onClick = onClick)
+            .glassSurface(CinemaShapes.medium, GlassLevel.Subtle)
+            .background(
+                Brush.verticalGradient(listOf(CinemaPrimary.copy(alpha = 0.30f), CinemaSecondary.copy(alpha = 0.10f))),
+                CinemaShapes.medium
+            ),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(
+            modifier = Modifier.padding(10.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Text(
+                title, color = CinemaText, style = MaterialTheme.typography.titleMedium,
+                textAlign = TextAlign.Center, maxLines = 3, overflow = TextOverflow.Ellipsis
+            )
+            if (subtitle.isNotBlank()) {
+                Text(subtitle, color = CinemaHint, style = MaterialTheme.typography.labelSmall, textAlign = TextAlign.Center)
+            }
+        }
     }
 }

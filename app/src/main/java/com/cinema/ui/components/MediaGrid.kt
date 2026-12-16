@@ -13,7 +13,7 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
+import com.cinema.ui.components.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -31,11 +31,7 @@ import com.cinema.ui.theme.CinemaHint
 private const val SKELETON_COUNT = 9
 
 /** Poster width follows the "poster size" setting (small / medium / large). */
-fun posterMinWidth(): Dp = when (UiPrefs.posterSize) {
-    0 -> 100.dp
-    2 -> 150.dp
-    else -> CinemaDimens.posterMinWidth
-}
+fun posterMinWidth(): Dp = railItemWidth()   // one tile size for rails, grids and people
 
 /**
  * One responsive grid for every poster list in the app (Home feeds, search, Person works).

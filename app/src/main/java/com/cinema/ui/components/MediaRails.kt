@@ -13,7 +13,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
+import com.cinema.ui.components.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -41,12 +41,18 @@ fun <T> MediaRail(
     failed: Boolean,
     onRetry: () -> Unit,
     modifier: Modifier = Modifier,
+    onSeeAll: (() -> Unit)? = null,
     itemContent: @Composable (T) -> Unit
 ) {
     if (!loading && !failed && items.isEmpty()) return
     val width = railItemWidth()
     Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        GlassSectionHeader(title, Modifier.padding(horizontal = 16.dp))
+        GlassSectionHeader(
+            title, Modifier.padding(horizontal = 16.dp),
+            trailing = if (onSeeAll == null) null else ({
+                GlassChip(label = "دیدن همه", selected = false, onClick = onSeeAll)
+            })
+        )
         when {
             loading && items.isEmpty() -> LazyRow(
                 contentPadding = PaddingValues(horizontal = 16.dp),
