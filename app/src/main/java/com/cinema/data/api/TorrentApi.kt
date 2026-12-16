@@ -24,7 +24,13 @@ data class TorrentOption(
     val source: String = "",
     val title: String = "",
     val leechers: Int = 0,
-    val sizeBytes: Long = 0L
+    val sizeBytes: Long = 0L,
+    val resolution: String = "نامشخص",
+    val codec: String = "نامشخص",
+    val hdr: String = "",
+    val releaseGroup: String = "",
+    val score: Int = 0,
+    val warnings: List<String> = emptyList()
 )
 
 data class TorrentSourceStatus(
@@ -95,7 +101,10 @@ object TorrentApi {
         val merged = results.flatMap { it.second }
             .filter { it.magnet.startsWith("magnet:?", ignoreCase = true) }
             .distinctBy { dedupeKey(it) }
-            .sortedWith(compareByDescending<TorrentOption> { it.seeds }.thenBy { it.sizeBytes })
+            .map { rankOption(it, isTv) }
+            .sortedWith(compareByDescending<TorrentOption> { it.score }
+                .thenByDescending { it.seeds }
+                .thenBy { it.sizeBytes.takeIf { size -> size > 0L } ?: Long.MAX_VALUE })
             .take(80)
 
         TorrentSearchResponse(
@@ -287,6 +296,91 @@ object TorrentApi {
         bytes >= 1L shl 30 -> "%.2f GB".format(Locale.US, bytes / (1L shl 30).toDouble())
         bytes >= 1L shl 20 -> "%.0f MB".format(Locale.US, bytes / (1L shl 20).toDouble())
         else -> "${bytes / 1024} KB"
+    }
+
+    /** Extract release metadata and assign a balanced quality/availability score. */
+    private fun rankOption(option: TorrentOption, isTv: Boolean): TorrentOption {
+        val name = option.title
+        val text = "$name ${option.quality} ${option.type}".uppercase(Locale.ROOT)
+        val resolution = when {
+            Regex("\\b(2160P|4K|UHD)\\b").containsMatchIn(text) -> "2160p"
+            Regex("\\b1080[PI]?\\b").containsMatchIn(text) -> "1080p"
+            Regex("\\b720[PI]?\\b").containsMatchIn(text) -> "720p"
+            Regex("\\b480[PI]?\\b").containsMatchIn(text) -> "480p"
+            Regex("\\b(360P|CAM|TS|TC|TELESYNC|TELECINE)\\b").containsMatchIn(text) -> "پایین"
+            else -> "نامشخص"
+        }
+        val codec = when {
+            Regex("\\b(AV1)\\b").containsMatchIn(text) -> "AV1"
+            Regex("\\b(X265|H\\.?265|HEVC)\\b").containsMatchIn(text) -> "HEVC"
+            Regex("\\b(X264|H\\.?264|AVC)\\b").containsMatchIn(text) -> "H.264"
+            else -> "نامشخص"
+        }
+        val hdr = when {
+            Regex("\\b(DOLBY[ ._-]?VISION|DV)\\b").containsMatchIn(text) -> "Dolby Vision"
+            Regex("\\b(HDR10\\+?)\\b").containsMatchIn(text) -> "HDR"
+            Regex("\\b(HDR)\\b").containsMatchIn(text) -> "HDR"
+            else -> ""
+        }
+        val group = Regex("-([A-Z0-9][A-Z0-9._-]{1,24})$").find(name.trim())?.groupValues?.getOrNull(1).orEmpty()
+        val warnings = mutableListOf<String>()
+        val camLike = Regex("\\b(CAM|HDCAM|HDTS|TS|TELESYNC|TELECINE|WORKPRINT)\\b").containsMatchIn(text)
+        if (camLike) warnings += "نسخه پرده‌ای/کیفیت نامطمئن"
+        if (Regex("\\b(3D|SBS|TAB)\\b").containsMatchIn(text)) warnings += "نسخه سه‌بعدی"
+        if (option.sizeBytes <= 0L) warnings += "حجم ثبت نشده"
+
+        var score = when (resolution) {
+            "2160p" -> 38
+            "1080p" -> 34
+            "720p" -> 25
+            "480p" -> 12
+            "پایین" -> 0
+            else -> 17
+        }
+        // Seed availability is logarithmic so very large counts do not dominate quality.
+        score += when {
+            option.seeds >= 100 -> 24
+            option.seeds >= 50 -> 21
+            option.seeds >= 20 -> 17
+            option.seeds >= 10 -> 14
+            option.seeds >= 5 -> 10
+            option.seeds >= 1 -> 6
+            else -> 0
+        }
+        if (option.seeds == 0) warnings += "بدون سید"
+        score += when (codec) { "AV1" -> 5; "HEVC" -> 4; "H.264" -> 2; else -> 0 }
+        if (hdr.isNotBlank()) score += 2
+        if (option.leechers > 0 && option.seeds > 0 && option.leechers > option.seeds * 3) score -= 3
+
+        val gib = option.sizeBytes / (1024.0 * 1024.0 * 1024.0)
+        if (option.sizeBytes > 0L) {
+            val plausible = if (isTv) when (resolution) {
+                "2160p" -> gib in 0.7..8.0
+                "1080p" -> gib in 0.25..5.0
+                "720p" -> gib in 0.12..2.5
+                else -> gib in 0.08..1.5
+            } else when (resolution) {
+                "2160p" -> gib in 3.0..35.0
+                "1080p" -> gib in 1.0..18.0
+                "720p" -> gib in 0.5..10.0
+                "480p" -> gib in 0.25..4.0
+                else -> gib in 0.2..25.0
+            }
+            if (plausible) score += 4 else {
+                score -= 4
+                warnings += "حجم غیرمعمول برای این کیفیت"
+            }
+        }
+        if (camLike) score -= 35
+        if (Regex("\\b(REMUX)\\b").containsMatchIn(text)) score += 3
+        return option.copy(
+            resolution = resolution,
+            codec = codec,
+            hdr = hdr,
+            releaseGroup = group,
+            score = score.coerceIn(0, 100),
+            warnings = warnings
+        )
     }
 
     private fun dedupeKey(option: TorrentOption): String {
