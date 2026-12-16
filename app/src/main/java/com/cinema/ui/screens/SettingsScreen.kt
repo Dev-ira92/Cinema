@@ -502,9 +502,35 @@ private fun TrackersPage() {
         )
         GlassSettingsDivider()
         GlassSettingsRow(
-            icon = Icons.Rounded.Star, title = "ترجیح نسخه‌های HDR", subtitle = "به HDR و Dolby Vision امتیاز بیشتر بده",
-            trailing = { GlassSwitch(pickRules.preferHdr, { checked ->
-                pickRules = pickRules.copy(preferHdr = checked); AppPrefs.setPickRules(context, pickRules)
+            icon = Icons.Rounded.Star,
+            title = "قانون HDR و Dolby Vision",
+            subtitle = when (pickRules.hdrMode) {
+                AppPrefs.HDR_MODE_ANY -> "همه نسخه‌ها بدون ترجیح HDR نمایش داده شوند"
+                AppPrefs.HDR_MODE_PREFER_DV -> "Dolby Vision بالاتر از HDR معمولی قرار می‌گیرد؛ بقیه حذف نمی‌شوند"
+                AppPrefs.HDR_MODE_REQUIRE_HDR -> "فقط نسخه‌های دارای HDR یا Dolby Vision نمایش داده شوند"
+                AppPrefs.HDR_MODE_REQUIRE_DV -> "فقط نسخه‌های Dolby Vision نمایش داده شوند"
+                else -> "نسخه‌های HDR اولویت می‌گیرند؛ نسخه‌های دیگر هم باقی می‌مانند"
+            },
+            value = when (pickRules.hdrMode) {
+                AppPrefs.HDR_MODE_ANY -> "بدون ترجیح"
+                AppPrefs.HDR_MODE_PREFER_DV -> "اولویت Dolby Vision"
+                AppPrefs.HDR_MODE_REQUIRE_HDR -> "فقط HDR و بالاتر"
+                AppPrefs.HDR_MODE_REQUIRE_DV -> "فقط Dolby Vision"
+                else -> "اولویت HDR"
+            },
+            onClick = {
+                val modes = listOf(AppPrefs.HDR_MODE_PREFER_HDR, AppPrefs.HDR_MODE_PREFER_DV, AppPrefs.HDR_MODE_ANY, AppPrefs.HDR_MODE_REQUIRE_HDR, AppPrefs.HDR_MODE_REQUIRE_DV)
+                val next = modes[(modes.indexOf(pickRules.hdrMode).coerceAtLeast(0) + 1) % modes.size]
+                pickRules = pickRules.copy(hdrMode = next); AppPrefs.setPickRules(context, pickRules)
+            }
+        )
+        GlassSettingsDivider()
+        GlassSettingsRow(
+            icon = Icons.Rounded.Star,
+            title = "ترجیح صدای Dolby Atmos",
+            subtitle = "نسخه‌هایی که در عنوانشان Dolby Atmos مشخص شده باشد، امتیاز بیشتری می‌گیرند؛ سایر نسخه‌ها حذف نمی‌شوند",
+            trailing = { GlassSwitch(pickRules.preferAtmos, { checked ->
+                pickRules = pickRules.copy(preferAtmos = checked); AppPrefs.setPickRules(context, pickRules)
             }) }
         )
         GlassSettingsDivider()
