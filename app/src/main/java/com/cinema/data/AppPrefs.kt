@@ -230,6 +230,44 @@ object AppPrefs {
             .apply()
     }
 
+
+    // ── Torrent source preferences ────────────────────────────────────────
+    data class TorrentProvider(val id: String, val label: String)
+
+    val torrentProviders = listOf(
+        TorrentProvider("knaben", "Knaben"),
+        TorrentProvider("torrentscsv", "TorrentsCSV"),
+        TorrentProvider("thepiratebay", "The Pirate Bay"),
+        TorrentProvider("nyaa", "Nyaa"),
+        TorrentProvider("yts", "YTS"),
+        TorrentProvider("subsplease", "SubsPlease"),
+        TorrentProvider("unit3d", "UNIT3D")
+    )
+
+    private const val KEY_TORRENT_PROVIDER_ORDER = "torrent_provider_order"
+    private const val KEY_TORRENT_PROVIDER_ENABLED = "torrent_provider_enabled_"
+
+    fun torrentProviderOrder(context: Context): List<String> {
+        val saved = prefs(context).getString(KEY_TORRENT_PROVIDER_ORDER, null)
+            ?.split(",")?.filter { id -> torrentProviders.any { it.id == id } }.orEmpty()
+        return (saved + torrentProviders.map { it.id }).distinct()
+    }
+
+    fun setTorrentProviderOrder(context: Context, order: List<String>) {
+        val normalized = (order.filter { id -> torrentProviders.any { it.id == id } } + torrentProviders.map { it.id }).distinct()
+        prefs(context).edit().putString(KEY_TORRENT_PROVIDER_ORDER, normalized.joinToString(",")).apply()
+    }
+
+    fun isTorrentProviderEnabled(context: Context, id: String): Boolean =
+        prefs(context).getBoolean(KEY_TORRENT_PROVIDER_ENABLED + id, true)
+
+    fun setTorrentProviderEnabled(context: Context, id: String, enabled: Boolean) {
+        prefs(context).edit().putBoolean(KEY_TORRENT_PROVIDER_ENABLED + id, enabled).apply()
+    }
+
+    fun enabledTorrentProviders(context: Context): Set<String> =
+        torrentProviders.filter { isTorrentProviderEnabled(context, it.id) }.map { it.id }.toSet()
+
     // ── Reset ─────────────────────────────────────────────────────────────
     /** Resets every user setting to its default. The fixed TMDB key is not a setting and is unaffected. */
     fun resetAll(context: Context) {
