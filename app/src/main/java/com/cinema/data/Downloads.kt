@@ -105,6 +105,15 @@ object HlsDownloader {
     private var job: Job? = null
     private data class QueuedDownload(val context: Context, val variant: HlsVariant, val title: String)
     private val queue = ArrayDeque<QueuedDownload>()
+    private val _queueTitles = MutableStateFlow<List<String>>(emptyList())
+    /** Titles waiting behind the active HLS download, in execution order. */
+    val queueTitles: StateFlow<List<String>> = _queueTitles.asStateFlow()
+
+    private fun publishQueue() {
+        val titles = queue.map { it.title }
+        _queueTitles.value = titles
+        _state.value = _state.value?.copy(queued = titles.size)
+    }
     @Volatile private var paused = false
     @Volatile private var activeKey: String? = null
     @Volatile private var lastRequest: QueuedDownload? = null
@@ -140,10 +149,28 @@ object HlsDownloader {
             if (key == activeKey || queue.any { requestKey(it) == key }) return
             if (isRunning) {
                 queue.addLast(request)
-                _state.value = _state.value?.copy(queued = queue.size)
+                publishQueue()
                 return
             }
             launchRequest(request)
+        }
+    }
+
+    /** Removes one waiting item without disturbing the active download. */
+    fun removeQueued(index: Int) {
+        synchronized(queue) {
+            if (index in queue.indices) {
+                queue.removeAt(index)
+                publishQueue()
+            }
+        }
+    }
+
+    /** Clears waiting items; the active download, if any, continues. */
+    fun clearQueue() {
+        synchronized(queue) {
+            queue.clear()
+            publishQueue()
         }
     }
 
@@ -309,6 +336,7 @@ object HlsDownloader {
                     } else if (_state.value?.finished == true || _state.value?.error != null) {
                         _state.value = _state.value?.copy(queued = 0)
                     }
+                    publishQueue()
                 }
             }
         }
@@ -324,6 +352,7 @@ object HlsDownloader {
             } else if (queue.isNotEmpty()) {
                 activeKey = null
                 launchRequest(queue.removeFirst())
+                publishQueue()
             } else {
                 activeKey = null
                 _state.value = null
