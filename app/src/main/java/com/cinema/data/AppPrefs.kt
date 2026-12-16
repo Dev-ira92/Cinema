@@ -62,6 +62,10 @@ object AppPrefs {
     private const val KEY_FAV_ACTOR_NAME   = "profile_fav_actor_name"
     private const val KEY_UNIT3D_URL       = "unit3d_tracker_url"
     private const val KEY_UNIT3D_TOKEN     = "unit3d_api_token"
+    private const val KEY_JACKETT_URL      = "jackett_base_url"
+    private const val KEY_JACKETT_KEY      = "jackett_api_key"
+    private const val KEY_PROWLARR_URL     = "prowlarr_base_url"
+    private const val KEY_PROWLARR_KEY    = "prowlarr_api_key"
 
     private fun prefs(context: Context) =
         context.applicationContext.getSharedPreferences(FILE, Context.MODE_PRIVATE)
@@ -230,6 +234,21 @@ object AppPrefs {
             .apply()
     }
 
+    // ── Jackett / Prowlarr ─────────────────────────────────────────────────
+    fun jackettUrl(context: Context): String = prefs(context).getString(KEY_JACKETT_URL, "") ?: ""
+    fun jackettApiKey(context: Context): String = prefs(context).getString(KEY_JACKETT_KEY, "") ?: ""
+    fun setJackettCredentials(context: Context, url: String, key: String) {
+        prefs(context).edit().putString(KEY_JACKETT_URL, url.trim().trimEnd('/'))
+            .putString(KEY_JACKETT_KEY, key.trim()).apply()
+    }
+
+    fun prowlarrUrl(context: Context): String = prefs(context).getString(KEY_PROWLARR_URL, "") ?: ""
+    fun prowlarrApiKey(context: Context): String = prefs(context).getString(KEY_PROWLARR_KEY, "") ?: ""
+    fun setProwlarrCredentials(context: Context, url: String, key: String) {
+        prefs(context).edit().putString(KEY_PROWLARR_URL, url.trim().trimEnd('/'))
+            .putString(KEY_PROWLARR_KEY, key.trim()).apply()
+    }
+
 
     // ── Torrent source preferences ────────────────────────────────────────
     data class TorrentProvider(val id: String, val label: String)
@@ -241,7 +260,9 @@ object AppPrefs {
         TorrentProvider("nyaa", "Nyaa"),
         TorrentProvider("yts", "YTS"),
         TorrentProvider("subsplease", "SubsPlease"),
-        TorrentProvider("unit3d", "UNIT3D")
+        TorrentProvider("unit3d", "UNIT3D"),
+        TorrentProvider("jackett", "Jackett"),
+        TorrentProvider("prowlarr", "Prowlarr")
     )
 
     private const val KEY_TORRENT_PROVIDER_ORDER = "torrent_provider_order"
