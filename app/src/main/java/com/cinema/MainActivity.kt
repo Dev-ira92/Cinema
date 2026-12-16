@@ -10,6 +10,27 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.Home
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Modifier
+import androidx.navigation.compose.currentBackStackEntryAsState
+import com.cinema.ui.components.BottomBarItem
+import com.cinema.ui.components.CinemaBottomBar
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.navigation.NamedNavArgument
@@ -22,6 +43,7 @@ import com.cinema.data.AppPrefs
 import com.cinema.data.UiPrefs
 import com.cinema.data.api.TmdbConfig
 import com.cinema.data.model.MediaItem
+import com.cinema.viewmodel.BrowseKind
 import com.cinema.ui.screens.CollectionScreen
 import com.cinema.ui.screens.DetailScreen
 import com.cinema.ui.screens.HomeScreen
@@ -35,6 +57,12 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         TmdbConfig.key = AppPrefs.tmdbKey(this)
         UiPrefs.load(this)
+        com.cinema.data.I18n.init(this)
+        com.cinema.data.UserProfile.load(this)
+        com.cinema.data.WatchHistory.load(this)
+        com.cinema.data.Favorites.load(this)
+        com.cinema.data.NetworkMonitor.start(this)
+        com.cinema.ui.theme.AppTheme.load(this)
         enableEdgeToEdge(
             statusBarStyle     = SystemBarStyle.dark(Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT)
@@ -47,6 +75,10 @@ class MainActivity : ComponentActivity() {
 
 private const val ROUTE_HOME     = "home"
 private const val ROUTE_SETTINGS = "settings"
+private const val ROUTE_ACCOUNT  = "account"
+private const val ROUTE_DOWNLOADS = "downloads"
+private const val ROUTE_HISTORY  = "history"
+private const val ROUTE_BROWSE   = "browse?kind={kind}&tv={tv}&id={id}&min={min}&name={name}"
 private const val ROUTE_COLLECTION = "collection?id={id}&name={name}"
 private const val ROUTE_DETAIL   =
     "detail?imdb={imdb}&tmdb={tmdb}&tv={tv}&title={title}" +
@@ -66,6 +98,9 @@ private fun detailRoute(item: MediaItem): String =
     "&rating=${Uri.encode(item.rating)}" +
     "&genre=${Uri.encode(item.genre)}"
 
+private fun browseRoute(kind: BrowseKind, isTv: Boolean, id: Int, min: Int, name: String) =
+    "browse?kind=${kind.name}&tv=$isTv&id=$id&min=$min&name=${Uri.encode(name)}"
+
 private fun personRoute(id: Int, name: String) =
     "person?id=$id&name=${Uri.encode(name)}"
 
@@ -74,6 +109,40 @@ private fun personRoute(id: Int, name: String) =
 @Composable
 fun CinemaNavigation() {
     val navController = rememberNavController()
+    val context = androidx.compose.ui.platform.LocalContext.current
+
+    // Bottom bar on the three top-level pages: Home, Downloads, History.
+    val backStack by navController.currentBackStackEntryAsState()
+    val currentRoute = backStack?.destination?.route
+    val barItems = remember {
+        listOf(
+            BottomBarItem(ROUTE_HOME, "خانه", Icons.Rounded.Home),
+            BottomBarItem(ROUTE_DOWNLOADS, "دانلودها", Icons.Rounded.Download),
+            BottomBarItem(ROUTE_HISTORY, "سابقه", Icons.Rounded.History)
+        )
+    }
+    val showBar = barItems.any { it.route == currentRoute }
+    val showOffline = !com.cinema.data.NetworkMonitor.online && currentRoute?.startsWith("player") != true
+
+    Column(Modifier.fillMaxSize().background(com.cinema.ui.theme.CinemaBackground)) {
+    if (showOffline) {
+        com.cinema.ui.components.Text(
+            text = "اتصال به اینترنت برقرار نیست. دانلودشده‌ها از صفحه‌ی دانلودها در دسترس‌اند.",
+            color = androidx.compose.ui.graphics.Color.White,
+            style = androidx.compose.material3.MaterialTheme.typography.labelMedium,
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(com.cinema.ui.theme.CinemaRed.copy(alpha = 0.92f))
+                .statusBarsPadding()
+                .padding(horizontal = 12.dp, vertical = 6.dp)
+        )
+    }
+    Box(
+        Modifier.weight(1f)
+            .then(if (showBar) Modifier.consumeWindowInsets(WindowInsets.navigationBars) else Modifier)
+            .then(if (showOffline) Modifier.consumeWindowInsets(WindowInsets.statusBars) else Modifier)
+    ) {
 
     // Short fades instead of the default 700ms transition: quicker, no heavy motion.
     NavHost(
@@ -91,7 +160,9 @@ fun CinemaNavigation() {
                 onMediaClick    = { item  -> navController.navigate(detailRoute(item)) },
                 onPersonClick   = { id, name -> navController.navigate(personRoute(id, name)) },
                 onCollectionClick = { id, name -> navController.navigate("collection?id=$id&name=${Uri.encode(name)}") },
-                onSettingsClick = { navController.navigate(ROUTE_SETTINGS) }
+                onBrowse        = { kind, isTv, id, min, name -> navController.navigate(browseRoute(kind, isTv, id, min, name)) },
+                onSettingsClick = { navController.navigate(ROUTE_SETTINGS) },
+                onAccountClick  = { navController.navigate(ROUTE_ACCOUNT) }
             )
         }
 
@@ -111,9 +182,56 @@ fun CinemaNavigation() {
             )
         }
 
+        // "See all" lists: top 250, a genre, a rating band, all genres, all collections
+        composable(
+            route     = ROUTE_BROWSE,
+            arguments = listOf(
+                stringArg("kind"), stringArg("tv"), stringArg("name"),
+                navArgument("id")  { type = NavType.IntType; defaultValue = 0 },
+                navArgument("min") { type = NavType.IntType; defaultValue = 0 }
+            )
+        ) { entry ->
+            val args = entry.arguments
+            com.cinema.ui.screens.BrowseScreen(
+                kind  = runCatching { BrowseKind.valueOf(args?.getString("kind").orEmpty()) }.getOrDefault(BrowseKind.TOP250),
+                isTv  = args?.getString("tv") == "true",
+                id    = args?.getInt("id") ?: 0,
+                min   = args?.getInt("min") ?: 0,
+                title = args?.getString("name").orEmpty(),
+                onBack = { navController.popBackStack() },
+                onMediaClick = { item -> navController.navigate(detailRoute(item)) },
+                onCollectionClick = { id, name -> navController.navigate("collection?id=$id&name=${Uri.encode(name)}") },
+                onBrowse = { kind, isTv, id, min, name -> navController.navigate(browseRoute(kind, isTv, id, min, name)) }
+            )
+        }
+
+        // Downloads (finished files + the running download)
+        composable(ROUTE_DOWNLOADS) {
+            com.cinema.ui.screens.DownloadsScreen(
+                onPlay = { uri, title ->
+                    navController.navigate("player?url=${Uri.encode(uri)}&title=${Uri.encode(title)}")
+                }
+            )
+        }
+
+        // History (what was played)
+        composable(ROUTE_HISTORY) {
+            com.cinema.ui.screens.HistoryScreen(
+                onMediaClick = { item -> navController.navigate(detailRoute(item)) }
+            )
+        }
+
         // Settings
         composable(ROUTE_SETTINGS) {
-            SettingsScreen(onBack = { navController.popBackStack() })
+            SettingsScreen(
+                onBack = { navController.popBackStack() },
+                onAccountClick = { navController.navigate(ROUTE_ACCOUNT) }
+            )
+        }
+
+        // Account (name, favourite genres and actor)
+        composable(ROUTE_ACCOUNT) {
+            com.cinema.ui.screens.AccountScreen(onBack = { navController.popBackStack() })
         }
 
         // Movie / TV Detail
@@ -144,6 +262,7 @@ fun CinemaNavigation() {
                     item          = item,
                     onBack        = { navController.popBackStack() },
                     onPlay        = { url, title ->
+                        com.cinema.data.WatchHistory.record(context, item, title)
                         navController.navigate(
                             "player?url=${Uri.encode(url)}&title=${Uri.encode(title)}"
                         )
@@ -183,5 +302,16 @@ fun CinemaNavigation() {
                 onTitleClick = { item -> navController.navigate(detailRoute(item)) }
             )
         }
+    }
+    }
+    if (showBar) {
+        CinemaBottomBar(barItems, currentRoute) { route ->
+            navController.navigate(route) {
+                popUpTo(ROUTE_HOME) { saveState = true }
+                launchSingleTop = true
+                restoreState = true
+            }
+        }
+    }
     }
 }
