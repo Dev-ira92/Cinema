@@ -45,7 +45,7 @@ fun Text(
         fontStyle = fontStyle, fontWeight = fontWeight, fontFamily = fontFamily,
         letterSpacing = letterSpacing, textDecoration = textDecoration, textAlign = textAlign,
         lineHeight = lineHeight, overflow = overflow, softWrap = softWrap, maxLines = maxLines,
-        minLines = minLines, onTextLayout = onTextLayout, style = style
+        minLines = minLines, onTextLayout = onTextLayout ?: {}, style = style
     )
 }
 
@@ -74,6 +74,6 @@ fun Text(
         fontStyle = fontStyle, fontWeight = fontWeight, fontFamily = fontFamily,
         letterSpacing = letterSpacing, textDecoration = textDecoration, textAlign = textAlign,
         lineHeight = lineHeight, overflow = overflow, softWrap = softWrap, maxLines = maxLines,
-        minLines = minLines, onTextLayout = onTextLayout, style = style
+        minLines = minLines, onTextLayout = onTextLayout ?: {}, style = style
     )
 }
