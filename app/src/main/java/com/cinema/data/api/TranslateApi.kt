@@ -23,16 +23,19 @@ object TranslateApi {
             .build()
     }
 
-    suspend fun toPersian(text: String): String = withContext(Dispatchers.IO) {
-        splitIntoChunks(text, 800).joinToString(" ") { translateChunk(it) }
+    suspend fun toPersian(text: String): String = translate(text, "fa")
+
+    /** Translates [text] into the language [tl] (a code such as "fa", "en", "ar", "tr"). */
+    suspend fun translate(text: String, tl: String): String = withContext(Dispatchers.IO) {
+        splitIntoChunks(text, 800).joinToString(" ") { translateChunk(it, tl) }
     }
 
-    private fun translateChunk(query: String): String {
+    private fun translateChunk(query: String, tl: String): String {
         val url = "https://translate.googleapis.com/translate_a/single".toHttpUrl()
             .newBuilder()
             .addQueryParameter("client", "gtx")
             .addQueryParameter("sl", "auto")
-            .addQueryParameter("tl", "fa")
+            .addQueryParameter("tl", tl)
             .addQueryParameter("dt", "t")
             .addQueryParameter("q", query)
             .build()

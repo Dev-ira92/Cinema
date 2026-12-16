@@ -104,7 +104,10 @@ data class TmdbHit(
     @SerializedName("genre_ids") val genreIds: List<Int>? = null,
     @SerializedName("origin_country") val originCountry: List<String>? = null,
     @SerializedName("original_language") val originalLanguage: String? = null,
-    @SerializedName("vote_count") val voteCount: Int? = null
+    @SerializedName("vote_count") val voteCount: Int? = null,
+    /** Only in person credits: the role played (cast) or the job done (crew, e.g. "Director"). */
+    @SerializedName("character") val character: String? = null,
+    @SerializedName("job") val job: String? = null
 )
 
 data class TmdbPage(
@@ -175,6 +178,30 @@ interface TmdbService {
         @Query("language") language: String,
         @Query("page") page: Int,
         @Query("include_adult") includeAdult: Boolean
+    ): TmdbPage
+
+    @GET("search/person")
+    suspend fun searchPerson(
+        @Query("query") query: String,
+        @Query("language") language: String,
+        @Query("page") page: Int,
+        @Query("include_adult") includeAdult: Boolean = false
+    ): TmdbPage
+
+    @GET("search/movie")
+    suspend fun searchMovie(
+        @Query("query") query: String,
+        @Query("language") language: String,
+        @Query("page") page: Int,
+        @Query("include_adult") includeAdult: Boolean = false
+    ): TmdbPage
+
+    @GET("search/tv")
+    suspend fun searchTv(
+        @Query("query") query: String,
+        @Query("language") language: String,
+        @Query("page") page: Int,
+        @Query("include_adult") includeAdult: Boolean = false
     ): TmdbPage
 
     /** type = movie | tv | all, window = day | week */

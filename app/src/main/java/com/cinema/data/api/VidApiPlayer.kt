@@ -13,11 +13,15 @@ object Server2 {
     /** The first server of the original app (VidAPI player). It takes an IMDb id (tt…) or a TMDB id and `ds_lang` for subtitles. */
     const val HOST3 = "vaplayer.ru"
 
+    /** Display order: vidfast first, Cinezo second. Code must look servers up by id, never by position. */
     val servers = listOf(
-        EmbedServer("s1", "سرور ۱", HOST),
-        EmbedServer("s2", "سرور ۲", HOST2),
+        EmbedServer("s2", "سرور ۱", HOST2),
+        EmbedServer("s1", "سرور ۲", HOST),
         EmbedServer("s3", "سرور ۳", HOST3)
     )
+
+    /** Index of Cinezo ("s1"): the only server whose video link the downloader can extract. */
+    val extractableIndex: Int get() = servers.indexOfFirst { it.id == "s1" }.coerceAtLeast(0)
 
     // vidfast.pro redirects to vidfast.vc
     private val ALLOWED_HOSTS = setOf(HOST, HOST2, "vidfast.vc", HOST3)
