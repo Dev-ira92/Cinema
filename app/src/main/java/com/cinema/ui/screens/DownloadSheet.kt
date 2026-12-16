@@ -388,7 +388,8 @@ private fun TorrentTab(
         try {
             searchResult = TorrentApi.search(
                 title, year, isTv, imdbId, season, episode,
-                AppPrefs.unit3dUrl(ctx), AppPrefs.unit3dToken(ctx)
+                AppPrefs.unit3dUrl(ctx), AppPrefs.unit3dToken(ctx),
+                AppPrefs.enabledTorrentProviders(ctx), AppPrefs.torrentProviderOrder(ctx)
             )
         } finally {
             busy = false

@@ -315,6 +315,8 @@ private fun TrackersPage() {
     var trackerUrl by rememberSaveable { mutableStateOf(AppPrefs.unit3dUrl(context)) }
     var apiToken by rememberSaveable { mutableStateOf(AppPrefs.unit3dToken(context)) }
     var showToken by rememberSaveable { mutableStateOf(false) }
+    var providerOrder by remember { mutableStateOf(AppPrefs.torrentProviderOrder(context)) }
+    var enabledProviders by remember { mutableStateOf(AppPrefs.enabledTorrentProviders(context)) }
 
     GlassSettingsGroup("اتصال UNIT3D") {
         Text(
@@ -366,6 +368,38 @@ private fun TrackersPage() {
                     Toast.makeText(context, "اتصال UNIT3D پاک شد", Toast.LENGTH_SHORT).show()
                 }, modifier = Modifier.weight(1f)
             ) { Text("پاک‌کردن") }
+        }
+    }
+
+    GlassSettingsGroup("مدیریت منابع جست‌وجو") {
+        Text(
+            "منابعی را که می‌خواهی در جست‌وجو استفاده شوند روشن یا خاموش کن. با دکمه‌های بالا و پایین، اولویت هر منبع را تغییر بده. تنظیمات به‌صورت خودکار ذخیره می‌شوند.",
+            color = CinemaHint, style = MaterialTheme.typography.bodySmall,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
+        )
+        providerOrder.forEachIndexed { index, id ->
+            val provider = AppPrefs.torrentProviders.firstOrNull { it.id == id } ?: return@forEachIndexed
+            GlassSettingsRow(
+                icon = Icons.Rounded.Tune, title = provider.label,
+                subtitle = if (id == "unit3d") "فقط با اتصال و API Token معتبر" else "اولویت ${index + 1}",
+                trailing = {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                        androidx.compose.material3.TextButton(enabled = index > 0, onClick = {
+                            val next = providerOrder.toMutableList(); val item = next.removeAt(index); next.add(index - 1, item)
+                            providerOrder = next; AppPrefs.setTorrentProviderOrder(context, next)
+                        }) { Text("↑") }
+                        androidx.compose.material3.TextButton(enabled = index < providerOrder.lastIndex, onClick = {
+                            val next = providerOrder.toMutableList(); val item = next.removeAt(index); next.add(index + 1, item)
+                            providerOrder = next; AppPrefs.setTorrentProviderOrder(context, next)
+                        }) { Text("↓") }
+                        GlassSwitch(id in enabledProviders, { checked ->
+                            enabledProviders = if (checked) enabledProviders + id else enabledProviders - id
+                            AppPrefs.setTorrentProviderEnabled(context, id, checked)
+                        })
+                    }
+                }
+            )
+            if (index < providerOrder.lastIndex) GlassSettingsDivider()
         }
     }
 }
