@@ -302,8 +302,12 @@ private fun DownloadStatus(p: DownloadProgress, onPlay: (String, String) -> Unit
         when {
             p.error != null -> {
                 Text(p.error, color = CinemaRed, style = MaterialTheme.typography.bodyMedium)
-                GlassButton("بستن", { HlsDownloader.clear() }, style = GlassButtonStyle.Glass,
-                    height = 44.dp, modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) {
+                    GlassButton("تلاش مجدد", { HlsDownloader.retry() }, style = GlassButtonStyle.Glass,
+                        height = 44.dp, modifier = Modifier.weight(1f))
+                    GlassButton("بستن", { HlsDownloader.clear() }, style = GlassButtonStyle.Glass,
+                        height = 44.dp, modifier = Modifier.weight(1f))
+                }
             }
             p.finished -> {
                 Text("دانلود تمام شد (۱۰۰٪)", color = CinemaGreen, style = MaterialTheme.typography.titleSmall)
@@ -339,9 +343,19 @@ private fun DownloadStatus(p: DownloadProgress, onPlay: (String, String) -> Unit
                     modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
                     color = CinemaPrimary, trackColor = CinemaBorder
                 )
-                Text("${p.done} از ${p.total} قطعه", color = CinemaHint, style = MaterialTheme.typography.bodySmall)
-                GlassButton("لغو", { HlsDownloader.cancel() }, style = GlassButtonStyle.Glass,
-                    height = 44.dp, modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
+                Text("${p.done} از ${p.total} قطعه · ${com.cinema.data.DownloadsStorage.formatSize(p.bytesDone)} دریافت‌شده",
+                    color = CinemaHint, style = MaterialTheme.typography.bodySmall)
+                if (p.speedBytesPerSec > 0) Text(
+                    "سرعت: ${com.cinema.data.DownloadsStorage.formatSize(p.speedBytesPerSec)}/ثانیه",
+                    color = CinemaHint, style = MaterialTheme.typography.bodySmall)
+                if (p.queued > 0) Text("در صف: ${p.queued}", color = CinemaHint, style = MaterialTheme.typography.bodySmall)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) {
+                    GlassButton(if (p.paused) "ادامه" else "توقف موقت",
+                        { if (p.paused) HlsDownloader.resume() else HlsDownloader.pause() },
+                        style = GlassButtonStyle.Glass, height = 44.dp, modifier = Modifier.weight(1f))
+                    GlassButton("لغو", { HlsDownloader.cancel() }, style = GlassButtonStyle.Glass,
+                        height = 44.dp, modifier = Modifier.weight(1f))
+                }
             }
         }
     }

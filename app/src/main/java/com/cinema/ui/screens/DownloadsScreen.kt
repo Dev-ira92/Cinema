@@ -110,8 +110,18 @@ fun DownloadsScreen(onPlay: (uri: String, title: String) -> Unit) {
                                 if (!p.finished && p.error == null) {
                                     if (p.merging || p.total <= 0) LinearProgressIndicator(Modifier.fillMaxWidth(), color = CinemaPrimaryLight)
                                     else LinearProgressIndicator(progress = { p.percent / 100f }, modifier = Modifier.fillMaxWidth(), color = CinemaPrimaryLight)
+                                    Text("${DownloadsStorage.formatSize(p.bytesDone)} دریافت‌شده" +
+                                        if (p.speedBytesPerSec > 0) " · ${DownloadsStorage.formatSize(p.speedBytesPerSec)}/ثانیه" else "",
+                                        color = CinemaHint, style = MaterialTheme.typography.bodySmall)
+                                    if (p.queued > 0) Text("${p.queued} دانلود در صف", color = CinemaHint,
+                                        style = MaterialTheme.typography.bodySmall)
                                 }
                             }
+                            if (!p.finished && p.error == null) {
+                                GlassChip(if (p.paused) "ادامه" else "مکث", false,
+                                    { if (p.paused) HlsDownloader.resume() else HlsDownloader.pause() })
+                            }
+                            if (p.error != null) GlassChip("تلاش مجدد", false, { HlsDownloader.retry() })
                             GlassIconButton(
                                 icon = Icons.Rounded.Close,
                                 contentDescription = if (p.finished || p.error != null) "بستن" else "لغو دانلود",
