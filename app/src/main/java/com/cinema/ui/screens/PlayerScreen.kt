@@ -15,6 +15,7 @@ import android.os.Build
 import android.os.Environment
 import android.provider.Settings
 import android.view.View
+import java.io.File
 import android.view.WindowManager
 import android.webkit.JavascriptInterface
 import android.webkit.WebChromeClient
@@ -96,7 +97,18 @@ import androidx.compose.material.icons.rounded.FastForward
 import androidx.compose.material.icons.rounded.FastRewind
 import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.FullscreenExit
+import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.Repeat
+import androidx.compose.material.icons.rounded.RepeatOne
+import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.ui.text.TextStyle
+import com.cinema.ui.components.HamburgerToggle
+import com.cinema.ui.components.CircularSeek
+import com.cinema.ui.components.parseTimeInput
 import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -108,9 +120,10 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
-import androidx.compose.material3.Text
+import com.cinema.ui.components.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -162,6 +175,7 @@ import com.cinema.ui.theme.CinemaText
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
 import java.util.concurrent.TimeUnit
@@ -306,6 +320,11 @@ fun PlayerScreen(
     title : String,
     onBack: () -> Unit
 ) {
+    // The video player is always dark, whatever theme is selected.
+    DisposableEffect(Unit) {
+        com.cinema.ui.theme.AppTheme.forceDark = true
+        onDispose { com.cinema.ui.theme.AppTheme.forceDark = false }
+    }
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
         PlayerContent(url, title, onBack)
     }
@@ -343,6 +362,12 @@ private fun PlayerContent(
 
     // Playback tracking
     var position    by remember { mutableLongStateOf(0L) }
+    var resumeChecked by remember { mutableStateOf(false) }
+    var sleepMinutes  by remember { mutableIntStateOf(0) }   // 0 = off
+    // Live translation of the English subtitles (when the wanted language has no file)
+    var liveTranslation by remember { mutableStateOf<com.cinema.data.api.LiveTranslation?>(null) }
+    var liveEnabled     by remember { mutableStateOf(true) }
+    var livePos         by remember { mutableLongStateOf(0L) }
     var duration    by remember { mutableLongStateOf(0L) }
     var isSeeking   by remember { mutableStateOf(false) }
     var seekPosition by remember { mutableFloatStateOf(0f) }
@@ -353,6 +378,10 @@ private fun PlayerContent(
     var isLocked        by remember { mutableStateOf(false) }
     var showSpeedMenu   by remember { mutableStateOf(false) }
     var showTracksMenu  by remember { mutableStateOf(false) }
+    var menuOpen        by remember { mutableStateOf(false) }   // the hamburger menu with the secondary actions
+    var tracksTab       by remember { mutableIntStateOf(2) }    // 0 quality, 1 audio, 2 subtitles
+    var repeatOn        by remember { mutableStateOf(false) }
+    var showGoTo        by remember { mutableStateOf(false) }
     var resizeIdx       by remember { mutableIntStateOf(0) }   // 0 fit, 1 fill, 2 zoom
     var tracksTick      by remember { mutableIntStateOf(0) }
     var currentSpeed    by remember { mutableFloatStateOf(defaultSpeed) }
@@ -385,14 +414,25 @@ private fun PlayerContent(
         hideJob[0]?.cancel()
         hideJob[0] = scope.launch {
             delay(5000)
-            while (isSeeking || showSpeedMenu || showTracksMenu) delay(500)
+            while (isSeeking || showSpeedMenu || showTracksMenu || showGoTo) delay(500)
             controlsVisible = false
+            menuOpen = false
         }
     }
 
     fun showControls() {
         controlsVisible = true
         if (state is PlayerState.Playing) resetHideTimer()
+    }
+
+    // Sleep timer: pause playback after the chosen number of minutes
+    LaunchedEffect(sleepMinutes) {
+        if (sleepMinutes > 0) {
+            delay(sleepMinutes * 60_000L)
+            exoPlayer.pause()
+            sleepMinutes = 0
+            gestureHint = GestureHint("تایمر خواب: پخش متوقف شد", Icons.Rounded.Bedtime)
+        }
     }
 
     // Gesture feedback auto-hide
@@ -405,12 +445,18 @@ private fun PlayerContent(
 
     // Position update loop
     LaunchedEffect(state) {
+        var lastSave = 0L
         while (true) {
             delay(500)
             if (state is PlayerState.Playing || state is PlayerState.Buffering) {
                 position = exoPlayer.currentPosition
                 duration = exoPlayer.duration.coerceAtLeast(0)
                 bufferPct = exoPlayer.bufferedPercentage / 100f
+                val now = System.currentTimeMillis()
+                if (now - lastSave > 10_000 && duration > 0) {
+                    lastSave = now
+                    com.cinema.data.WatchProgress.save(context, url, position, duration)
+                }
             }
         }
     }
@@ -451,17 +497,33 @@ private fun PlayerContent(
                 }.build()
             )
 
-            // Extra subtitles by title id (user language first, then English).
-            val wyzie = withTimeoutOrNull(4_000) {
-                val m = Regex("/(movie|tv)/(\\d+)(?:/(\\d+)/(\\d+))?").find(url)
-                if (m == null || direct) emptyList()
-                else {
-                    val id = m.groupValues[2]
-                    val se = m.groupValues[3].toIntOrNull()
-                    val ep = m.groupValues[4].toIntOrNull()
-                    listOf(AppPrefs.subtitleLang(context), "en").filter { it.isNotBlank() }.distinct()
-                        .flatMap { l -> com.cinema.data.api.WyzieApi.search(id, se, ep, l).take(2) }
-                }
+            // Extra subtitles by title id: TSDB first (converted to local WebVTT, auto-translated
+            // when the chosen language is missing), the old Wyzie service only as a fallback.
+            val tmdbMatch = Regex("/(movie|tv)/(\\d+)(?:/(\\d+)/(\\d+))?").find(url)
+            // The fetch keeps running in the background if it takes longer than the wait below
+            // (e.g. translating a whole film): the result is cached, so the next start has it instantly.
+            val tsdbJob = if (tmdbMatch == null || direct) null else scope.async(kotlinx.coroutines.Dispatchers.IO) {
+                com.cinema.data.api.TsdbApi.fetch(
+                    context = context,
+                    tmdbId = tmdbMatch.groupValues[2],
+                    season = tmdbMatch.groupValues[3].toIntOrNull(),
+                    episode = tmdbMatch.groupValues[4].toIntOrNull(),
+                    lang = langKey(AppPrefs.subtitleLang(context))
+                )
+            }
+            val tsdbRes = tsdbJob?.let { j -> withTimeoutOrNull(12_000) { j.await() } }
+            val tsdb = tsdbRes?.subtitles ?: emptyList()
+            val liveCacheFile = tsdbRes?.liveCache
+            tsdbRes?.live?.let { lt ->
+                if (liveCacheFile != null) { lt.start(liveCacheFile); liveTranslation = lt }
+            }
+
+            val wyzie = if (tsdb.isNotEmpty() || tsdbRes?.live != null || tmdbMatch == null || direct) emptyList() else withTimeoutOrNull(4_000) {
+                val id = tmdbMatch.groupValues[2]
+                val se = tmdbMatch.groupValues[3].toIntOrNull()
+                val ep = tmdbMatch.groupValues[4].toIntOrNull()
+                listOf(AppPrefs.subtitleLang(context), "en").filter { it.isNotBlank() }.distinct()
+                    .flatMap { l -> com.cinema.data.api.WyzieApi.search(id, se, ep, l).take(2) }
             } ?: emptyList()
 
             val prefLang = langKey(AppPrefs.subtitleLang(context))
@@ -492,10 +554,20 @@ private fun PlayerContent(
                     .build()
             }
 
+            val tsdbConfigs = tsdb.map { f ->
+                val lang = langKey(f.lang).ifBlank { null }
+                ExoMediaItem.SubtitleConfiguration.Builder(Uri.parse(f.localUri))
+                    .setMimeType(MimeTypes.TEXT_VTT)
+                    .setLanguage(lang)
+                    .setLabel(f.label)
+                    .setSelectionFlags(if (lang != null && lang == prefLang) C.SELECTION_FLAG_DEFAULT else 0)
+                    .build()
+            }
+
             val mediaItem = ExoMediaItem.Builder()
                 .setUri(Uri.parse(sUrl))
                 .apply { if (sUrl.contains(".m3u8") || TOKEN_PLAYLIST.containsMatchIn(sUrl)) setMimeType(MimeTypes.APPLICATION_M3U8) }
-                .setSubtitleConfigurations((subConfigs + wyzieConfigs).distinctBy { it.uri.toString() }.take(10))
+                .setSubtitleConfigurations((tsdbConfigs + subConfigs + wyzieConfigs).distinctBy { it.uri.toString() }.take(10))
                 .build()
 
             try {
@@ -540,6 +612,14 @@ private fun PlayerContent(
                         state    = if (exoPlayer.isPlaying) PlayerState.Playing
                                    else PlayerState.Paused
                         duration = exoPlayer.duration.coerceAtLeast(0)
+                        // Continue where the user stopped last time (only once per opening).
+                        if (!resumeChecked) {
+                            resumeChecked = true
+                            com.cinema.data.WatchProgress.resumePosition(context, url)?.let { p ->
+                                exoPlayer.seekTo(p)
+                                gestureHint = GestureHint("ادامه از ${formatTime(p)}", Icons.Rounded.PlayArrow)
+                            }
+                        }
                     }
                     else -> Unit
                 }
@@ -555,6 +635,9 @@ private fun PlayerContent(
         }
         exoPlayer.addListener(listener)
         onDispose {
+            com.cinema.data.WatchProgress.save(
+                context, url, exoPlayer.currentPosition, exoPlayer.duration.coerceAtLeast(0)
+            )
             exoPlayer.removeListener(listener)
             exoPlayer.release()
             webView.value?.let { wv ->
@@ -1022,23 +1105,28 @@ private fun PlayerContent(
                     .fillMaxSize()
                     .background(Color(0x99000000))
                     .pressable(role = null, pressedScale = 1f) { showTracksMenu = false },
-                contentAlignment = Alignment.Center
+                contentAlignment = Alignment.TopStart
             ) {
                 GlassPanel(
-                    modifier = Modifier.padding(20.dp).widthIn(max = 840.dp),
+                    modifier = Modifier.systemBarsPadding().displayCutoutPadding().padding(start = 12.dp, top = 96.dp, end = 12.dp).widthIn(max = 320.dp),
                     level = GlassLevel.Overlay,
                     shape = CinemaShapes.xlarge
                 ) {
-                    Row(
+                    Column(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(16.dp)
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            GlassChip("کیفیت", tracksTab == 0, { tracksTab = 0 })
+                            GlassChip("صدا", tracksTab == 1, { tracksTab = 1 })
+                            GlassChip("زیرنویس", tracksTab == 2, { tracksTab = 2 })
+                        }
                         // Quality: the variants of an adaptive (HLS) stream
-                        Column(Modifier.weight(1f)) {
+                        if (tracksTab == 0) Column(Modifier.fillMaxWidth()) {
                             Text("کیفیت", color = CinemaText, style = MaterialTheme.typography.titleMedium,
                                 modifier = Modifier.padding(bottom = 8.dp))
                             Column(
-                                modifier = Modifier.heightIn(max = 260.dp).verticalScroll(rememberScrollState()),
+                                modifier = Modifier.heightIn(max = 150.dp).verticalScroll(rememberScrollState()),
                                 verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 val pinned = exoPlayer.trackSelectionParameters.overrides.keys
@@ -1083,11 +1171,11 @@ private fun PlayerContent(
                             }
                         }
                         // Audio
-                        Column(Modifier.weight(1f)) {
+                        if (tracksTab == 1) Column(Modifier.fillMaxWidth()) {
                             Text("صدا", color = CinemaText, style = MaterialTheme.typography.titleMedium,
                                 modifier = Modifier.padding(bottom = 8.dp))
                             Column(
-                                modifier = Modifier.heightIn(max = 260.dp).verticalScroll(rememberScrollState()),
+                                modifier = Modifier.heightIn(max = 150.dp).verticalScroll(rememberScrollState()),
                                 verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 var n = 0
@@ -1114,11 +1202,20 @@ private fun PlayerContent(
                             }
                         }
                         // Subtitles
-                        Column(Modifier.weight(1f)) {
+                        if (tracksTab == 2) Column(Modifier.fillMaxWidth()) {
                             Text("زیرنویس", color = CinemaText, style = MaterialTheme.typography.titleMedium,
                                 modifier = Modifier.padding(bottom = 8.dp))
+                            liveTranslation?.let { lt ->
+                                val pct by lt.progress.collectAsState()
+                                GlassOptionRow(
+                                    label = "ترجمه خودکار زنده" + if (pct in 1..99) " ($pct٪)" else "",
+                                    selected = liveEnabled,
+                                    onClick = { liveEnabled = !liveEnabled }
+                                )
+                                Spacer(Modifier.height(6.dp))
+                            }
                             Column(
-                                modifier = Modifier.heightIn(max = 260.dp).verticalScroll(rememberScrollState()),
+                                modifier = Modifier.heightIn(max = 150.dp).verticalScroll(rememberScrollState()),
                                 verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 GlassOptionRow(
@@ -1227,7 +1324,50 @@ private fun PlayerContent(
             )
         }
 
-        // ── Controls overlay (modern, MX-style layout) ────────────────────
+        // ── Live translated subtitles (drawn by the app, under the controls) ────────
+        val live = liveTranslation
+        if (live != null) {
+            LaunchedEffect(live) {
+                while (true) {
+                    livePos = exoPlayer.currentPosition
+                    live.setPosition(livePos)
+                    delay(150)
+                }
+            }
+            val textTrackSelected = remember(tracksTick) {
+                exoPlayer.currentTracks.groups.any { it.type == C.TRACK_TYPE_TEXT && it.isSelected }
+            }
+            val line = if (liveEnabled && !textTrackSelected) live.textAt(livePos) else null
+            if (!line.isNullOrBlank()) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .let { if (!isFullscreen) it.systemBarsPadding() else it }
+                        .padding(horizontal = 24.dp)
+                        .padding(bottom = if (controlsVisible && !isLocked) 84.dp else 28.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    // material3 Text on purpose: the subtitle must not go through the app-language translator.
+                    androidx.compose.material3.Text(
+                        text = line,
+                        color = Color.White,
+                        textAlign = TextAlign.Center,
+                        style = MaterialTheme.typography.bodyLarge.copy(
+                            textDirection = androidx.compose.ui.text.style.TextDirection.Content
+                        ),
+                        modifier = Modifier
+                            .background(Color(0x99000000), RoundedCornerShape(8.dp))
+                            .padding(horizontal = 10.dp, vertical = 4.dp)
+                    )
+                }
+            }
+        }
+
+        // ── Controls overlay ──────────────────────────────────────────────
+        // Only the lock icon stays on screen all the time. Everything else lives behind the
+        // hamburger button in the top-left corner, so it never collides with the phone's own
+        // back / home gestures and icons when the screen rotates.
         if (streamUrl != null && state !is PlayerState.Error) {
             val hasTracks = remember(tracksTick) {
                 val g = exoPlayer.currentTracks.groups
@@ -1235,8 +1375,16 @@ private fun PlayerContent(
                     g.any { it.type == C.TRACK_TYPE_VIDEO && it.length > 1 }
             }
             val playing = state is PlayerState.Playing || state is PlayerState.Buffering
+            val info = remember(tracksTick, duration, streamUrl, state) {
+                playbackInfo(context, exoPlayer, duration, streamUrl)
+            }
+            val cornerPadding = Modifier
+                .let { if (!isFullscreen) it.systemBarsPadding() else it }
+                .displayCutoutPadding()
+                .padding(horizontal = 8.dp, vertical = 4.dp)
+
             AnimatedVisibility(
-                visible  = controlsVisible,
+                visible  = controlsVisible && !isLocked,
                 enter    = fadeIn(),
                 exit     = fadeOut(),
                 modifier = Modifier.fillMaxSize()
@@ -1253,206 +1401,270 @@ private fun PlayerContent(
                             )
                         )
                 ) {
-                    // Top bar: back, title, tracks, lock
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .align(Alignment.TopStart)
-                            .let { if (!isFullscreen) it.systemBarsPadding() else it }
-                            .displayCutoutPadding()
-                            .padding(horizontal = 8.dp, vertical = 4.dp),
-                        verticalAlignment     = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(2.dp)
-                    ) {
-                        GlassIconButton(
-                            icon = Icons.AutoMirrored.Rounded.ArrowBack,
-                            contentDescription = "بازگشت",
-                            visualSize = 34.dp, iconSize = 18.dp,
-                            level = GlassLevel.Subtle,
-                            modifier = Modifier.alpha(0.85f),
-                            onClick = { if (isFullscreen) isFullscreen = false else onBack() }
-                        )
-                        Text(
-                            title, color = CinemaText,
-                            style    = MaterialTheme.typography.titleMedium,
-                            maxLines = 1, overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f).padding(horizontal = 8.dp)
-                        )
-                        if (hasTracks) {
-                            GlassIconButton(
-                                icon = Icons.Rounded.Subtitles,
-                                contentDescription = "صدا و زیرنویس",
-                                visualSize = 34.dp, iconSize = 18.dp,
-                                level = GlassLevel.Subtle,
-                                modifier = Modifier.alpha(0.85f),
-                                onClick = { showTracksMenu = true }
+                    // Top-left: [lock slot] [menu button], and the actions under them when opened
+                    Column(modifier = Modifier.align(Alignment.TopStart).then(cornerPadding)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Spacer(Modifier.width(52.dp))   // the lock icon is drawn here, see below
+                            HamburgerToggle(
+                                expanded = menuOpen,
+                                onClick = { menuOpen = !menuOpen; showControls() }
                             )
                         }
-                        GlassIconButton(
-                            icon = if (isLocked) Icons.Rounded.Lock else Icons.Rounded.LockOpen,
-                            contentDescription = if (isLocked) "باز کردن قفل" else "قفل کنترل‌ها",
-                            visualSize = 34.dp, iconSize = 18.dp,
-                            level = GlassLevel.Subtle,
-                            modifier = Modifier.alpha(0.85f),
-                            selected = isLocked,
-                            onClick = {
-                                isLocked = !isLocked
-                                gestureHint = GestureHint(
-                                    if (isLocked) "قفل شد" else "باز شد",
-                                    if (isLocked) Icons.Rounded.Lock else Icons.Rounded.LockOpen
-                                )
-                            }
-                        )
-                    }
-
-                    // Center: rewind / play-pause / forward
-                    if (!isLocked) {
-                        Row(
-                            modifier = Modifier.align(Alignment.Center),
-                            horizontalArrangement = Arrangement.spacedBy(36.dp),
-                            verticalAlignment     = Alignment.CenterVertically
-                        ) {
-                            GlassIconButton(
-                                icon = Icons.Rounded.FastRewind,
-                                contentDescription = "عقب",
-                                visualSize = 38.dp, iconSize = 20.dp,
-                                level = GlassLevel.Subtle,
-                                modifier = Modifier.alpha(0.85f),
-                                onClick = {
-                                    exoPlayer.seekTo((exoPlayer.currentPosition - seekSec * 1000L).coerceAtLeast(0))
-                                    gestureHint = GestureHint("−${seekSec}s", Icons.Rounded.FastRewind, HintSide.Left)
-                                    showControls()
-                                }
-                            )
-                            if (state is PlayerState.Buffering) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(54.dp)
-                                        .glassSurface(CircleShape, GlassLevel.Normal),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(24.dp),
-                                        strokeWidth = 2.5.dp,
-                                        color = CinemaPrimaryLight
-                                    )
-                                }
-                            } else {
+                        AnimatedVisibility(visible = menuOpen) {
+                            Row(
+                                modifier = Modifier
+                                    .padding(top = 4.dp)
+                                    .widthIn(max = 420.dp)
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
                                 GlassIconButton(
-                                    icon = if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                                    contentDescription = "پخش یا توقف",
-                                    visualSize = 54.dp, iconSize = 28.dp,
-                                    level = GlassLevel.Normal,
-                                    modifier = Modifier.alpha(0.9f),
+                                    icon = Icons.AutoMirrored.Rounded.ArrowBack,
+                                    contentDescription = "بازگشت",
+                                    visualSize = 34.dp, iconSize = 18.dp, level = GlassLevel.Subtle,
+                                    onClick = { if (isFullscreen) isFullscreen = false else onBack() }
+                                )
+                                if (hasTracks) GlassIconButton(
+                                    icon = Icons.Rounded.Subtitles,
+                                    contentDescription = "کیفیت، صدا و زیرنویس",
+                                    visualSize = 34.dp, iconSize = 18.dp, level = GlassLevel.Subtle,
+                                    onClick = { showTracksMenu = true; menuOpen = false }
+                                )
+                                GlassIconButton(
+                                    icon = Icons.Rounded.Speed,
+                                    contentDescription = "سرعت پخش",
+                                    visualSize = 34.dp, iconSize = 18.dp, level = GlassLevel.Subtle,
+                                    selected = currentSpeed != 1.0f,
+                                    onClick = { showSpeedMenu = true; menuOpen = false }
+                                )
+                                GlassIconButton(
+                                    icon = Icons.Rounded.AspectRatio,
+                                    contentDescription = "اندازه تصویر",
+                                    visualSize = 34.dp, iconSize = 18.dp, level = GlassLevel.Subtle,
                                     onClick = {
-                                        if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
+                                        resizeIdx = (resizeIdx + 1) % 3
+                                        gestureHint = GestureHint(
+                                            listOf("متناسب", "پر کردن", "بزرگنمایی")[resizeIdx], Icons.Rounded.AspectRatio
+                                        )
                                         showControls()
                                     }
                                 )
+                                GlassIconButton(
+                                    icon = if (repeatOn) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat,
+                                    contentDescription = "تکرار",
+                                    visualSize = 34.dp, iconSize = 18.dp, level = GlassLevel.Subtle,
+                                    selected = repeatOn,
+                                    onClick = {
+                                        repeatOn = !repeatOn
+                                        exoPlayer.repeatMode = if (repeatOn) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
+                                        gestureHint = GestureHint(
+                                            if (repeatOn) "تکرار روشن" else "تکرار خاموش",
+                                            if (repeatOn) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat
+                                        )
+                                        showControls()
+                                    }
+                                )
+                                GlassIconButton(
+                                    icon = Icons.Rounded.Bedtime,
+                                    contentDescription = "تایمر خواب",
+                                    visualSize = 34.dp, iconSize = 18.dp, level = GlassLevel.Subtle,
+                                    selected = sleepMinutes > 0,
+                                    onClick = {
+                                        sleepMinutes = when (sleepMinutes) { 0 -> 15; 15 -> 30; 30 -> 60; else -> 0 }
+                                        gestureHint = GestureHint(
+                                            if (sleepMinutes > 0) "خاموشی بعد از $sleepMinutes دقیقه" else "تایمر خواب خاموش",
+                                            Icons.Rounded.Bedtime
+                                        )
+                                        showControls()
+                                    }
+                                )
+                                GlassIconButton(
+                                    icon = Icons.Rounded.Schedule,
+                                    contentDescription = "رفتن به زمان دلخواه",
+                                    visualSize = 34.dp, iconSize = 18.dp, level = GlassLevel.Subtle,
+                                    onClick = { showGoTo = true; menuOpen = false }
+                                )
+                                GlassIconButton(
+                                    icon = if (isFullscreen) Icons.Rounded.FullscreenExit else Icons.Rounded.Fullscreen,
+                                    contentDescription = if (isFullscreen) "عمودی" else "افقی",
+                                    visualSize = 34.dp, iconSize = 18.dp, level = GlassLevel.Subtle,
+                                    onClick = { isFullscreen = !isFullscreen }
+                                )
                             }
+                        }
+                    }
+
+                    // Top-right: title, then quality and file size
+                    Column(
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .then(cornerPadding)
+                            .widthIn(max = 220.dp)
+                            .padding(top = 6.dp),
+                        horizontalAlignment = Alignment.End
+                    ) {
+                        Text(
+                            title, color = CinemaText,
+                            style = MaterialTheme.typography.titleSmall,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis
+                        )
+                        if (info.isNotBlank()) {
+                            Text(info, color = CinemaMuted, style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                        }
+                    }
+
+                    // Center: rewind / play-pause / forward
+                    Row(
+                        modifier = Modifier.align(Alignment.Center),
+                        horizontalArrangement = Arrangement.spacedBy(36.dp),
+                        verticalAlignment     = Alignment.CenterVertically
+                    ) {
+                        GlassIconButton(
+                            icon = Icons.Rounded.FastRewind,
+                            contentDescription = "عقب",
+                            visualSize = 38.dp, iconSize = 20.dp,
+                            level = GlassLevel.Subtle,
+                            modifier = Modifier.alpha(0.85f),
+                            onClick = {
+                                exoPlayer.seekTo((exoPlayer.currentPosition - seekSec * 1000L).coerceAtLeast(0))
+                                gestureHint = GestureHint("−${seekSec}s", Icons.Rounded.FastRewind, HintSide.Left)
+                                showControls()
+                            }
+                        )
+                        if (state is PlayerState.Buffering) {
+                            Box(
+                                modifier = Modifier
+                                    .size(54.dp)
+                                    .glassSurface(CircleShape, GlassLevel.Normal),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(24.dp),
+                                    strokeWidth = 2.5.dp,
+                                    color = CinemaPrimaryLight
+                                )
+                            }
+                        } else {
                             GlassIconButton(
-                                icon = Icons.Rounded.FastForward,
-                                contentDescription = "جلو",
-                                visualSize = 38.dp, iconSize = 20.dp,
-                                level = GlassLevel.Subtle,
-                                modifier = Modifier.alpha(0.85f),
+                                icon = if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                contentDescription = "پخش یا توقف",
+                                visualSize = 54.dp, iconSize = 28.dp,
+                                level = GlassLevel.Normal,
+                                modifier = Modifier.alpha(0.9f),
                                 onClick = {
-                                    exoPlayer.seekTo((exoPlayer.currentPosition + seekSec * 1000L).coerceAtMost(duration))
-                                    gestureHint = GestureHint("+${seekSec}s", Icons.Rounded.FastForward, HintSide.Right)
+                                    if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
                                     showControls()
                                 }
                             )
                         }
+                        GlassIconButton(
+                            icon = Icons.Rounded.FastForward,
+                            contentDescription = "جلو",
+                            visualSize = 38.dp, iconSize = 20.dp,
+                            level = GlassLevel.Subtle,
+                            modifier = Modifier.alpha(0.85f),
+                            onClick = {
+                                exoPlayer.seekTo((exoPlayer.currentPosition + seekSec * 1000L).coerceAtMost(duration))
+                                gestureHint = GestureHint("+${seekSec}s", Icons.Rounded.FastForward, HintSide.Right)
+                                showControls()
+                            }
+                        )
                     }
 
-                    // Bottom: time + seek bar, then quick actions
-                    Column(
+                    // Bottom: elapsed / total on the left, the small seek ring on the right
+                    Row(
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
                             .fillMaxWidth()
                             .let { if (!isFullscreen) it.systemBarsPadding() else it }
                             .displayCutoutPadding()
-                            .padding(horizontal = 16.dp, vertical = 6.dp)
+                            .padding(horizontal = 16.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.Bottom
                     ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Text(
-                                formatTime(if (isSeeking) (seekPosition * duration).toLong() else position),
-                                color = CinemaText, style = MaterialTheme.typography.labelMedium
-                            )
-                            if (duration > 0) {
-                                Slider(
-                                    value = if (isSeeking) seekPosition
-                                            else (position.toFloat() / duration).coerceIn(0f, 1f),
-                                    onValueChange = { v ->
-                                        isSeeking    = true
-                                        seekPosition = v
-                                        controlsVisible = true
-                                    },
-                                    onValueChangeFinished = {
-                                        exoPlayer.seekTo((seekPosition * duration).toLong())
-                                        isSeeking = false
-                                        showControls()
-                                    },
-                                    colors = SliderDefaults.colors(
-                                        thumbColor         = Color.White,
-                                        activeTrackColor   = CinemaPrimaryLight,
-                                        inactiveTrackColor = Color(0x44FFFFFF),
-                                        activeTickColor    = Color.Transparent,
-                                        inactiveTickColor  = Color.Transparent
-                                    ),
-                                    modifier = Modifier.weight(1f)
-                                )
-                            } else {
-                                LinearProgressIndicator(
-                                    progress   = { bufferPct },
-                                    modifier   = Modifier.weight(1f).height(4.dp),
-                                    color      = CinemaPrimary,
-                                    trackColor = Color(0x44FFFFFF)
-                                )
-                            }
-                            Text(
-                                if (showRemaining) "-" + formatTime((duration - position).coerceAtLeast(0L))
-                                else formatTime(duration),
-                                color = CinemaMuted, style = MaterialTheme.typography.labelMedium
-                            )
-                        }
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            PlayerPill(
-                                icon = Icons.Rounded.AspectRatio,
-                                label = listOf("متناسب", "پر کردن", "بزرگنمایی")[resizeIdx],
-                                onClick = {
-                                    resizeIdx = (resizeIdx + 1) % 3
-                                    gestureHint = GestureHint(
-                                        listOf("متناسب", "پر کردن", "بزرگنمایی")[resizeIdx], Icons.Rounded.AspectRatio
-                                    )
+                        Text(
+                            formatTime(if (isSeeking) (seekPosition * duration).toLong() else position) +
+                                " / " + formatTime(duration),
+                            color = CinemaText, style = MaterialTheme.typography.labelMedium
+                        )
+                        Spacer(Modifier.weight(1f))
+                        if (duration > 0) {
+                            val shownPos = if (isSeeking) (seekPosition * duration).toLong() else position
+                            CircularSeek(
+                                progress = if (isSeeking) seekPosition else (position.toFloat() / duration).coerceIn(0f, 1f),
+                                centerText = "-" + formatTime((duration - shownPos).coerceAtLeast(0L)),
+                                onChange = { f ->
+                                    isSeeking = true
+                                    seekPosition = f
+                                    controlsVisible = true
+                                },
+                                onFinish = {
+                                    if (isSeeking) exoPlayer.seekTo((seekPosition * duration).toLong())
+                                    isSeeking = false
                                     showControls()
                                 }
                             )
-                            Spacer(Modifier.weight(1f))
-                            PlayerPill(
-                                icon = Icons.Rounded.Speed,
-                                label = "${currentSpeed}×",
-                                highlighted = currentSpeed != 1.0f,
-                                onClick = { showSpeedMenu = true }
-                            )
-                            PlayerPill(
-                                icon = if (isFullscreen) Icons.Rounded.FullscreenExit else Icons.Rounded.Fullscreen,
-                                label = if (isFullscreen) "عمودی" else "افقی",
-                                onClick = { isFullscreen = !isFullscreen }
+                        } else {
+                            CircularSeek(
+                                progress = bufferPct, centerText = "…",
+                                onChange = {}, onFinish = {}, enabled = false
                             )
                         }
                     }
                 }
             }
+
+            // The lock: the only control that is always on screen (dimmer while the rest is hidden).
+            Box(modifier = Modifier.align(Alignment.TopStart).then(cornerPadding)) {
+                GlassIconButton(
+                    icon = if (isLocked) Icons.Rounded.Lock else Icons.Rounded.LockOpen,
+                    contentDescription = if (isLocked) "باز کردن قفل" else "قفل کنترل‌ها",
+                    visualSize = 34.dp, iconSize = 18.dp,
+                    level = GlassLevel.Subtle,
+                    modifier = Modifier.alpha(if (controlsVisible || isLocked) 0.9f else 0.35f),
+                    selected = isLocked,
+                    onClick = {
+                        isLocked = !isLocked
+                        menuOpen = false
+                        gestureHint = GestureHint(
+                            if (isLocked) "قفل شد" else "باز شد",
+                            if (isLocked) Icons.Rounded.Lock else Icons.Rounded.LockOpen
+                        )
+                        showControls()
+                    }
+                )
+            }
+        }
+
+        // ── Go to a chosen time ───────────────────────────────────────────
+        if (showGoTo) {
+            var text by remember { mutableStateOf("") }
+            AlertDialog(
+                onDismissRequest = { showGoTo = false },
+                containerColor = Color(0xFF1B1B26),
+                title = { Text("رفتن به زمان دلخواه", color = CinemaText) },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = text, onValueChange = { text = it }, singleLine = true,
+                            textStyle = TextStyle(color = CinemaText),
+                            placeholder = { Text("1:25:30  یا  45:10", color = CinemaMuted) }
+                        )
+                        Text("عدد تنها یعنی دقیقه", color = CinemaMuted, style = MaterialTheme.typography.bodySmall)
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = {
+                        val ms = parseTimeInput(text)
+                        if (ms != null) {
+                            exoPlayer.seekTo(if (duration > 0) ms.coerceAtMost(duration) else ms)
+                            showGoTo = false
+                            showControls()
+                        }
+                    }) { Text("برو") }
+                },
+                dismissButton = { TextButton(onClick = { showGoTo = false }) { Text("لغو") } }
+            )
         }
     }
 }
@@ -1585,4 +1797,37 @@ private fun CompatWebPlayer(
             }
         }
     }
+}
+
+
+private fun formatSize(bytes: Long): String {
+    if (bytes <= 0) return ""
+    val gb = bytes / 1_073_741_824.0
+    return if (gb >= 1) "%.2f GB".format(gb) else "%.0f MB".format(bytes / 1_048_576.0)
+}
+
+private fun localFileSize(context: Context, url: String): Long = runCatching {
+    when {
+        url.startsWith("file://") -> File(Uri.parse(url).path.orEmpty()).length()
+        url.startsWith("content://") -> context.contentResolver
+            .query(Uri.parse(url), arrayOf(android.provider.OpenableColumns.SIZE), null, null, null)
+            ?.use { c -> if (c.moveToFirst()) c.getLong(0) else 0L } ?: 0L
+        else -> 0L
+    }
+}.getOrDefault(0L)
+
+/** "1080p · ~1.42 GB": the real height of the playing video and its size (exact for local files, estimated otherwise). */
+@OptIn(UnstableApi::class)
+private fun playbackInfo(context: Context, player: ExoPlayer, durationMs: Long, url: String?): String {
+    val vf = player.videoFormat
+    val h = vf?.height?.takeIf { it > 0 } ?: player.videoSize.height.takeIf { it > 0 }
+    val parts = mutableListOf<String>()
+    h?.let { parts += "${it}p" }
+    val exact = if (url != null) localFileSize(context, url) else 0L
+    if (exact > 0) parts += formatSize(exact)
+    else {
+        val bitrate = vf?.bitrate?.takeIf { it > 0 }
+        if (bitrate != null && durationMs > 0) parts += "~" + formatSize((bitrate / 8.0 * durationMs / 1000.0).toLong())
+    }
+    return parts.joinToString(" · ")
 }

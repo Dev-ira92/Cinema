@@ -43,10 +43,14 @@ import androidx.compose.material.icons.rounded.TouchApp
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.Translate
+import androidx.compose.ui.draw.clip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
+import com.cinema.ui.components.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -60,6 +64,14 @@ import androidx.compose.ui.unit.dp
 import coil.imageLoader
 import com.cinema.BuildConfig
 import com.cinema.data.AppPrefs
+import com.cinema.ui.components.pressable
+import androidx.compose.ui.graphics.Color
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.rounded.Check
+import com.cinema.ui.theme.Palette
+import com.cinema.ui.theme.AppTheme
+import com.cinema.data.I18n
+import com.cinema.data.DownloadsStorage
 import com.cinema.data.UiPrefs
 import com.cinema.ui.components.CinemaBackdrop
 import com.cinema.ui.components.GlassBottomSheet
@@ -95,14 +107,14 @@ private enum class SettingsPage(val title: String) {
     About("درباره")
 }
 
-private enum class SettingsSheet { ContentLang, SubtitleLang, Speed }
+private enum class SettingsSheet { AppLang, TranslateLang, ContentLang, SubtitleLang, Speed }
 
 /**
  * Settings hub: a short list of category cards (each shows a one-line summary of its current values).
  * Tapping a card opens that category's page, so no single screen is long or crowded.
  */
 @Composable
-fun SettingsScreen(onBack: () -> Unit) {
+fun SettingsScreen(onBack: () -> Unit, onAccountClick: () -> Unit = {}) {
     var page by rememberSaveable { mutableStateOf<SettingsPage?>(null) }
     BackHandler(enabled = page != null) { page = null }
 
@@ -143,7 +155,7 @@ fun SettingsScreen(onBack: () -> Unit) {
                     verticalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
                     when (current) {
-                        null -> HubPage(onOpen = { page = it })
+                        null -> HubPage(onOpen = { page = it }, onAccount = onAccountClick)
                         SettingsPage.Language -> LanguagePage()
                         SettingsPage.Playback -> PlaybackPage()
                         SettingsPage.Appearance -> AppearancePage()
@@ -160,7 +172,7 @@ fun SettingsScreen(onBack: () -> Unit) {
 // ── Hub ───────────────────────────────────────────────────────────────────────
 
 @Composable
-private fun HubPage(onOpen: (SettingsPage) -> Unit) {
+private fun HubPage(onOpen: (SettingsPage) -> Unit, onAccount: () -> Unit) {
     val context = LocalContext.current
     val contentLabel = AppPrefs.contentLanguages.firstOrNull { it.code == AppPrefs.contentLang(context) }?.label.orEmpty()
     val subtitleLabel = AppPrefs.subtitleLanguages.firstOrNull { it.code == AppPrefs.subtitleLang(context) }
@@ -171,15 +183,11 @@ private fun HubPage(onOpen: (SettingsPage) -> Unit) {
     // Brand card
     GlassPanel(level = GlassLevel.Elevated, shape = CinemaShapes.xlarge) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-            Box(
-                modifier = Modifier
-                    .size(52.dp)
-                    .background(GlassPrimaryGradient, CinemaShapes.medium)
-                    .border(0.8.dp, GlassSelectedBorder, CinemaShapes.medium),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(Icons.Rounded.Movie, null, tint = CinemaOnPrimary, modifier = Modifier.size(28.dp))
-            }
+            androidx.compose.foundation.Image(
+                painter = androidx.compose.ui.res.painterResource(com.cinema.R.drawable.app_logo),
+                contentDescription = "Cinema",
+                modifier = Modifier.size(52.dp).clip(CinemaShapes.medium)
+            )
             Column {
                 Text("Cinema", color = CinemaText, style = MaterialTheme.typography.titleLarge)
                 Text("نسخه ${BuildConfig.VERSION_NAME}", color = CinemaHint, style = MaterialTheme.typography.bodySmall)
@@ -187,11 +195,16 @@ private fun HubPage(onOpen: (SettingsPage) -> Unit) {
         }
     }
 
-    CategoryCard(Icons.Rounded.Language, "زبان", "محتوا: $contentLabel  ·  زیرنویس: $subtitleLabel") { onOpen(SettingsPage.Language) }
+    CategoryCard(
+        Icons.Rounded.Person, "حساب کاربری",
+        com.cinema.data.UserProfile.name.ifBlank { "نام، دسته‌بندی و بازیگر مورد علاقه" },
+        onAccount
+    )
+    CategoryCard(Icons.Rounded.Language, "زبان", "برنامه: ${I18n.languages.firstOrNull { it.code == I18n.lang }?.label.orEmpty()}  ·  محتوا: $contentLabel  ·  زیرنویس: $subtitleLabel") { onOpen(SettingsPage.Language) }
     CategoryCard(Icons.Rounded.PlayArrow, "پخش", "سرعت پیش‌فرض: $speedLabel") { onOpen(SettingsPage.Playback) }
     CategoryCard(Icons.Rounded.Palette, "ظاهر", "اندازه پوستر: $sizeLabel") { onOpen(SettingsPage.Appearance) }
-    CategoryCard(Icons.Rounded.Storage, "حافظه و داده", "پاک‌سازی حافظه پنهان و بازنشانی") { onOpen(SettingsPage.Storage) }
-    CategoryCard(Icons.Rounded.Info, "درباره", "منابع داده و اطلاعات نسخه") { onOpen(SettingsPage.About) }
+    CategoryCard(Icons.Rounded.Storage, "حافظه و داده", "فیلم‌های دانلودشده، حافظه پنهان و بازنشانی") { onOpen(SettingsPage.Storage) }
+    CategoryCard(Icons.Rounded.Info, "درباره", "نسخه Cinema") { onOpen(SettingsPage.About) }
 }
 
 @Composable
@@ -223,6 +236,19 @@ private fun LanguagePage() {
 
     GlassSettingsGroup("زبان") {
         GlassSettingsRow(
+            icon = Icons.Rounded.Translate, title = "زبان برنامه", subtitle = "منوها و متن‌های کل برنامه",
+            value = I18n.languages.firstOrNull { it.code == I18n.lang }?.label.orEmpty(),
+            onClick = { sheet = SettingsSheet.AppLang }
+        )
+        GlassSettingsDivider()
+        GlassSettingsRow(
+            icon = Icons.Rounded.Translate, title = "ترجمه‌ی توضیحات به",
+            subtitle = "دکمه‌ی ترجمه در صفحه‌ی فیلم، سریال و بازیگر",
+            value = I18n.languages.firstOrNull { it.code == AppPrefs.translateLang(context) }?.label.orEmpty(),
+            onClick = { sheet = SettingsSheet.TranslateLang }
+        )
+        GlassSettingsDivider()
+        GlassSettingsRow(
             icon = Icons.Rounded.Language, title = "زبان محتوا", subtitle = "زبان اطلاعات فیلم و سریال",
             value = AppPrefs.contentLanguages.firstOrNull { it.code == contentLang }?.label.orEmpty(),
             onClick = { sheet = SettingsSheet.ContentLang }
@@ -236,6 +262,23 @@ private fun LanguagePage() {
     }
 
     when (sheet) {
+        SettingsSheet.AppLang -> GlassBottomSheet(onDismiss = { sheet = null }, title = "زبان برنامه") {
+            I18n.languages.forEach { l ->
+                GlassOptionRow(l.label, I18n.lang == l.code, {
+                    I18n.setLanguage(context, l.code)
+                    sheet = null
+                    if (l.code != "fa") Toast.makeText(context, "ترجمه‌ی متن‌ها در اولین استفاده به اینترنت نیاز دارد", Toast.LENGTH_LONG).show()
+                })
+            }
+        }
+        SettingsSheet.TranslateLang -> GlassBottomSheet(onDismiss = { sheet = null }, title = "ترجمه‌ی توضیحات به") {
+            I18n.languages.forEach { l ->
+                GlassOptionRow(l.label, AppPrefs.translateLang(context) == l.code, {
+                    AppPrefs.setTranslateLang(context, l.code)
+                    sheet = null
+                })
+            }
+        }
         SettingsSheet.ContentLang -> GlassBottomSheet(onDismiss = { sheet = null }, title = "زبان محتوا") {
             AppPrefs.contentLanguages.forEach { lang ->
                 GlassOptionRow(lang.label, contentLang == lang.code, {
@@ -337,6 +380,15 @@ private fun PlaybackPage() {
 private fun AppearancePage() {
     val context = LocalContext.current
 
+    GlassSettingsGroup("تم برنامه") {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text("ظاهر کل برنامه را انتخاب کنید", color = CinemaHint, style = MaterialTheme.typography.bodySmall)
+            AppTheme.all.forEach { p ->
+                ThemeOption(p, selected = AppTheme.selectedId == p.id, onClick = { AppTheme.select(context, p.id) })
+            }
+        }
+    }
+
     GlassSettingsGroup("پوسترها") {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text("اندازه پوستر", color = CinemaText, style = MaterialTheme.typography.titleSmall)
@@ -370,8 +422,22 @@ private fun AppearancePage() {
 private fun StoragePage() {
     val context = LocalContext.current
     var confirmReset by remember { mutableStateOf(false) }
+    var confirmDownloads by remember { mutableStateOf(false) }
+    var downloads by remember { mutableStateOf<List<com.cinema.data.DownloadedFile>?>(null) }
+    LaunchedEffect(confirmDownloads) {
+        downloads = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { DownloadsStorage.list(context) }
+    }
+    val dl = downloads
 
     GlassSettingsGroup("حافظه") {
+        GlassSettingsRow(
+            icon = Icons.Rounded.Delete, title = "پاک کردن فیلم‌های دانلودشده",
+            subtitle = if (dl == null) "در حال بررسی…"
+                else if (dl.isEmpty()) "فیلم دانلودشده‌ای وجود ندارد"
+                else "${dl.size} فایل · ${DownloadsStorage.formatSize(dl.sumOf { it.sizeBytes })}",
+            onClick = { if (!dl.isNullOrEmpty()) confirmDownloads = true }
+        )
+        GlassSettingsDivider()
         GlassSettingsRow(
             icon = Icons.Rounded.Delete, title = "پاک کردن حافظه پنهان تصاویر",
             subtitle = "پوسترها دوباره از اینترنت بارگذاری می‌شوند",
@@ -387,6 +453,25 @@ private fun StoragePage() {
             subtitle = "همه‌ی تنظیمات به حالت پیش‌فرض برمی‌گردد",
             onClick = { confirmReset = true }
         )
+    }
+
+    if (confirmDownloads) {
+        GlassDialog(
+            onDismiss = { confirmDownloads = false },
+            title = "پاک کردن فیلم‌های دانلودشده",
+            dismissLabel = "انصراف",
+            confirmLabel = "پاک کن",
+            onConfirm = {
+                val n = DownloadsStorage.deleteAll(context)
+                confirmDownloads = false
+                Toast.makeText(context, "$n فایل پاک شد", Toast.LENGTH_SHORT).show()
+            }
+        ) {
+            Text(
+                "همه‌ی فیلم‌هایی که با این برنامه دانلود کرده‌اید از گوشی حذف می‌شوند و برگشت‌پذیر نیست.",
+                color = CinemaMuted, style = MaterialTheme.typography.bodyMedium
+            )
+        }
     }
 
     if (confirmReset) {
@@ -410,32 +495,38 @@ private fun StoragePage() {
 
 @Composable
 private fun AboutPage() {
-    var showSources by remember { mutableStateOf(false) }
-
     GlassSettingsGroup("اطلاعات برنامه") {
         GlassSettingsRow(icon = Icons.Rounded.Info, title = "Cinema", subtitle = "نسخه برنامه", value = BuildConfig.VERSION_NAME)
-        GlassSettingsDivider()
-        GlassSettingsRow(
-            icon = Icons.Rounded.Storage, title = "منابع داده",
-            subtitle = "TMDB · IMDb · Cinezo",
-            onClick = { showSources = true }
-        )
     }
+}
 
-    if (showSources) {
-        GlassDialog(onDismiss = { showSources = false }, title = "منابع داده") {
-            listOf(
-                "TMDB — اطلاعات فیلم، سریال، اشخاص و پیشنهادها",
-                "IMDb — پیشنهاد جستجو",
-                "Cinezo — پخش‌کننده"
-            ).forEach {
-                Text(it, color = CinemaMuted, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(vertical = 3.dp))
+
+/** One selectable theme: its name, a short description and its main colours as dots. */
+@Composable
+private fun ThemeOption(p: Palette, selected: Boolean, onClick: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .glassSurface(CinemaShapes.medium, GlassLevel.Subtle, selected)
+            .pressable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            listOf(p.background, p.primary, p.secondary).forEach { c ->
+                Box(
+                    Modifier
+                        .size(26.dp)
+                        .background(c, CircleShape)
+                        .border(1.dp, Color(0x55808080), CircleShape)
+                )
             }
-            Spacer(Modifier.height(8.dp))
-            Text(
-                "این برنامه از TMDB API استفاده می‌کند ولی توسط TMDB تأیید یا پشتیبانی نشده است.",
-                color = CinemaHint, style = MaterialTheme.typography.bodySmall
-            )
         }
+        Column(Modifier.weight(1f)) {
+            Text(p.name, color = CinemaText, style = MaterialTheme.typography.titleSmall)
+            Text(p.description, color = CinemaHint, style = MaterialTheme.typography.bodySmall)
+        }
+        if (selected) Icon(Icons.Rounded.Check, null, tint = CinemaPrimaryLight)
     }
 }

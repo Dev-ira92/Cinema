@@ -1,5 +1,6 @@
 package com.cinema.ui.screens
 
+import com.cinema.ui.theme.CinemaBorder
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -24,7 +25,7 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
+import com.cinema.ui.components.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -324,7 +325,7 @@ private fun DownloadStatus(p: DownloadProgress, onPlay: (String, String) -> Unit
                 Text("در حال ترکیب صدا و تصویر…", color = CinemaText, style = MaterialTheme.typography.titleSmall)
                 LinearProgressIndicator(
                     modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
-                    color = CinemaPrimary, trackColor = Color(0x33FFFFFF)
+                    color = CinemaPrimary, trackColor = CinemaBorder
                 )
             }
             else -> {
@@ -336,7 +337,7 @@ private fun DownloadStatus(p: DownloadProgress, onPlay: (String, String) -> Unit
                 LinearProgressIndicator(
                     progress = { p.percent / 100f },
                     modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
-                    color = CinemaPrimary, trackColor = Color(0x33FFFFFF)
+                    color = CinemaPrimary, trackColor = CinemaBorder
                 )
                 Text("${p.done} از ${p.total} قطعه", color = CinemaHint, style = MaterialTheme.typography.bodySmall)
                 GlassButton("لغو", { HlsDownloader.cancel() }, style = GlassButtonStyle.Glass,
@@ -394,7 +395,7 @@ private fun TorrentTab(
                     Text("در حال دریافت اطلاعات تورنت…", color = CinemaText, style = MaterialTheme.typography.titleSmall)
                     LinearProgressIndicator(
                         modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
-                        color = CinemaPrimary, trackColor = Color(0x33FFFFFF)
+                        color = CinemaPrimary, trackColor = CinemaBorder
                     )
                     Text("اگر سید فعال نباشد تا یک دقیقه طول می‌کشد.", color = CinemaHint, style = MaterialTheme.typography.bodySmall)
                 }
@@ -407,7 +408,7 @@ private fun TorrentTab(
                     LinearProgressIndicator(
                         progress = { stream.bufferPercent / 100f },
                         modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
-                        color = CinemaPrimary, trackColor = Color(0x33FFFFFF)
+                        color = CinemaPrimary, trackColor = CinemaBorder
                     )
                     Text(
                         "${stream.peers} همتا  ·  ${stream.speedKb} KB/s  ·  ${stream.name}",

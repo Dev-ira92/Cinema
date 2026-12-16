@@ -1,5 +1,6 @@
 package com.cinema.ui.screens
 
+import androidx.compose.material.icons.rounded.Person
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.expandVertically
@@ -33,7 +34,7 @@ import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
+import com.cinema.ui.components.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -43,6 +44,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.text.font.FontWeight
@@ -53,6 +55,8 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.cinema.data.AppPrefs
+import com.cinema.data.UserProfile
+import com.cinema.data.WatchHistory
 import com.cinema.data.model.MediaItem
 import com.cinema.ui.components.CinemaBackdrop
 import com.cinema.ui.components.GlassChip
@@ -75,9 +79,13 @@ import com.cinema.ui.theme.CinemaOnPrimary
 import com.cinema.ui.theme.CinemaShapes
 import com.cinema.ui.theme.CinemaText
 import com.cinema.viewmodel.ExploreData
+import com.cinema.ui.components.CategoryTile
+import com.cinema.viewmodel.BrowseKind
 import com.cinema.viewmodel.ExploreUiState
 import com.cinema.viewmodel.ExploreViewModel
 import com.cinema.viewmodel.HomeTab
+import com.cinema.viewmodel.PersonRole
+import com.cinema.viewmodel.SearchScope
 import com.cinema.viewmodel.SearchFilters
 import com.cinema.viewmodel.TypeFilter
 
@@ -86,7 +94,9 @@ fun HomeScreen(
     onMediaClick      : (MediaItem) -> Unit,
     onPersonClick     : (id: Int, name: String) -> Unit,
     onCollectionClick : (id: Int, name: String) -> Unit,
+    onBrowse          : (BrowseKind, Boolean, Int, Int, String) -> Unit = { _, _, _, _, _ -> },
     onSettingsClick   : () -> Unit,
+    onAccountClick    : () -> Unit = {},
     vm                : ExploreViewModel = viewModel()
 ) {
     val context = LocalContext.current
@@ -104,6 +114,8 @@ fun HomeScreen(
         onDispose { owner.lifecycle.removeObserver(observer) }
     }
     LaunchedEffect(tab) { vm.setTab(tab) }
+    // Rebuild the "picked for you" rows whenever the account page saved something new.
+    LaunchedEffect(UserProfile.version) { vm.refreshPersonal() }
 
     val textActive = state.query.trim().length >= 2
     val searchActive = textActive || !state.filters.isEmpty
@@ -115,7 +127,8 @@ fun HomeScreen(
                 .systemBarsPadding()
                 .displayCutoutPadding()
         ) {
-            HomeHeader(onSettingsClick)
+            // While searching, the title row goes away so the results get the whole screen.
+            if (!searchActive) HomeHeader(onSettingsClick, onAccountClick) else Spacer(Modifier.height(8.dp))
 
             Row(
                 modifier = Modifier.padding(horizontal = 16.dp),
@@ -125,7 +138,7 @@ fun HomeScreen(
                 GlassSearchBar(
                     query         = state.query,
                     onQueryChange = vm::onQueryChanged,
-                    placeholder   = "جستجو: فیلم، بازیگر، ژانر، سال…",
+                    placeholder   = "جستجوی فیلم، سریال، بازیگر یا کارگردان…",
                     loading       = textActive && state.searching,
                     onClear       = vm::clearSearch,
                     modifier      = Modifier.weight(1f)
@@ -141,8 +154,20 @@ fun HomeScreen(
                 }
             }
 
+            // What to look for: titles, or people (actors and directors).
+            if (textActive) {
+                Row(
+                    modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    SearchScope.values().forEach { sc ->
+                        GlassChip(sc.label, state.scope == sc, { vm.setScope(sc) })
+                    }
+                }
+            }
+
             // The tab decides what is searched (movies / series), so it stays visible; slimmer while searching.
-            GlassSegmentedControl(
+            if (!(textActive && state.scope == SearchScope.People)) GlassSegmentedControl(
                 options       = listOf("فیلم", "سریال"),
                 selectedIndex = tab.ordinal,
                 onSelect      = { tab = HomeTab.values()[it] },
@@ -162,7 +187,7 @@ fun HomeScreen(
                 if (active) {
                     ResultsContent(state, vm, onMediaClick, onPersonClick)
                 } else {
-                    RailsContent(tab, state, vm, onMediaClick, onCollectionClick)
+                    RailsContent(tab, state, vm, onMediaClick, onCollectionClick, onBrowse)
                 }
             }
         }
@@ -180,31 +205,43 @@ fun HomeScreen(
 // ── Header ────────────────────────────────────────────────────────────────────
 
 @Composable
-private fun HomeHeader(onSettingsClick: () -> Unit) {
+private fun HomeHeader(onSettingsClick: () -> Unit, onAccountClick: () -> Unit) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .padding(start = 16.dp, end = 8.dp, top = 6.dp, bottom = 10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Box(
+        androidx.compose.foundation.Image(
+            painter = androidx.compose.ui.res.painterResource(com.cinema.R.drawable.app_logo),
+            contentDescription = "Cinema",
             modifier = Modifier
                 .size(38.dp)
-                .background(GlassPrimaryGradient, CinemaShapes.small)
-                .border(0.8.dp, GlassSelectedBorder, CinemaShapes.small),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(Icons.Rounded.Movie, contentDescription = null, tint = CinemaOnPrimary, modifier = Modifier.size(22.dp))
-        }
+                .clip(CinemaShapes.small)
+        )
         Spacer(Modifier.width(10.dp))
-        Text(
-            text = "Cinema",
-            color = CinemaText,
-            style = MaterialTheme.typography.headlineSmall.copy(
-                fontWeight = FontWeight.Black,
-                letterSpacing = 0.8.sp
-            ),
-            modifier = Modifier.weight(1f)
+        Column(Modifier.weight(1f)) {
+            Text(
+                text = "Cinema",
+                color = CinemaText,
+                style = MaterialTheme.typography.headlineSmall.copy(
+                    fontWeight = FontWeight.Black,
+                    letterSpacing = 0.8.sp
+                )
+            )
+            if (UserProfile.name.isNotBlank()) {
+                Text(
+                    text = "سلام، ${UserProfile.name}",
+                    color = CinemaMuted,
+                    style = MaterialTheme.typography.bodySmall,
+                    maxLines = 1
+                )
+            }
+        }
+        GlassIconButton(
+            icon = Icons.Rounded.Person,
+            contentDescription = "حساب کاربری",
+            onClick = onAccountClick
         )
         GlassIconButton(
             icon = Icons.Rounded.Settings,
@@ -222,55 +259,100 @@ private fun RailsContent(
     state             : ExploreUiState,
     vm                : ExploreViewModel,
     onMediaClick      : (MediaItem) -> Unit,
-    onCollectionClick : (id: Int, name: String) -> Unit
+    onCollectionClick : (id: Int, name: String) -> Unit,
+    onBrowse          : (BrowseKind, Boolean, Int, Int, String) -> Unit
 ) {
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(top = 4.dp, bottom = 32.dp),
         verticalArrangement = Arrangement.spacedBy(24.dp)
     ) {
-        when (tab) {
-            else -> {
-                val isTv = tab == HomeTab.TV
-                val rails = if (isTv) state.tvRails else state.movieRails
+        val isTv = tab == HomeTab.TV
+        val rails = if (isTv) state.tvRails else state.movieRails
+        val personal = rails.count { it.key.startsWith("fy_") }
+        val firstBlock = rails.take(personal + if (isTv) 2 else 2)
+        val restBlock = rails.drop(firstBlock.size)
+        val top250Title = if (isTv) "۲۵۰ سریال برتر" else "۲۵۰ فیلم برتر"
 
-                val firstBlock = if (isTv) rails else rails.take(2)
-                items(firstBlock, key = { "m-" + it.key }) { rail ->
-                    MediaRail(
-                        title = rail.title, items = rail.items,
-                        loading = rail.loading, failed = rail.failed,
-                        onRetry = { vm.retryRail(tab, rail.key) }
-                    ) { item -> PosterCard(item, onMediaClick) }
-                }
+        // One-tap shortcuts to every full list.
+        item(key = "shortcuts") {
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                item { GlassChip(top250Title, false, { onBrowse(BrowseKind.TOP250, isTv, 0, 0, top250Title) }) }
+                item { GlassChip("دسته‌بندی‌ها", false, { onBrowse(BrowseKind.GENRES, isTv, 0, 0, "دسته‌بندی‌ها") }) }
+                if (!isTv) item { GlassChip("کالکشن‌ها", false, { onBrowse(BrowseKind.COLLECTIONS, false, 0, 0, "کالکشن‌ها و مجموعه‌ها") }) }
+                item { GlassChip("امتیاز", false, { onBrowse(BrowseKind.RATINGS, isTv, 0, 0, "بر اساس امتیاز") }) }
+            }
+        }
 
-                if (!isTv && state.collections.isNotEmpty()) {
-                    item(key = "collections") {
-                        MediaRail(
-                            title = "کالکشن‌ها و مجموعه‌های معروف",
-                            items = state.collections,
-                            loading = false, failed = false, onRetry = {}
-                        ) { c ->
-                            GlassPosterCard(
-                                title = c.name,
-                                posterUrl = c.posterUrl,
-                                subtitle = "مجموعه",
-                                rating = "",
-                                onClick = { onCollectionClick(c.id, c.name) }
-                            )
-                        }
-                    }
-                }
+        // What the user watched lately (from the History page), for a quick way back.
+        if (WatchHistory.entries.isNotEmpty()) {
+            item(key = "continue") {
+                MediaRail(
+                    title = "ادامه تماشا",
+                    items = WatchHistory.entries.filter { it.item.isTv == isTv }.take(12).map { it.item },
+                    loading = false, failed = false, onRetry = {}
+                ) { item -> PosterCard(item, onMediaClick) }
+            }
+        }
 
-                if (!isTv) {
-                    items(rails.drop(2), key = { "m2-" + it.key }) { rail ->
-                        MediaRail(
-                            title = rail.title, items = rail.items,
-                            loading = rail.loading, failed = rail.failed,
-                            onRetry = { vm.retryRail(tab, rail.key) }
-                        ) { item -> PosterCard(item, onMediaClick) }
-                    }
+        items(firstBlock, key = { "m-" + it.key }) { rail ->
+            MediaRail(
+                title = rail.title, items = rail.items,
+                loading = rail.loading, failed = rail.failed,
+                onRetry = { vm.retryRail(tab, rail.key) }
+            ) { item -> PosterCard(item, onMediaClick) }
+        }
+
+        if (!isTv && state.collections.isNotEmpty()) {
+            item(key = "collections") {
+                MediaRail(
+                    title = "کالکشن‌ها و مجموعه‌های معروف",
+                    items = state.collections,
+                    loading = false, failed = false, onRetry = {},
+                    onSeeAll = { onBrowse(BrowseKind.COLLECTIONS, false, 0, 0, "کالکشن‌ها و مجموعه‌ها") }
+                ) { c ->
+                    GlassPosterCard(
+                        title = c.name,
+                        posterUrl = c.posterUrl,
+                        subtitle = "مجموعه",
+                        rating = "",
+                        onClick = { onCollectionClick(c.id, c.name) }
+                    )
                 }
             }
+        }
+
+        item(key = "genres") {
+            val genres = ExploreData.genres.filter { (if (isTv) it.tvId else it.movieId) != null }
+            MediaRail(
+                title = "دسته‌بندی",
+                items = genres, loading = false, failed = false, onRetry = {},
+                onSeeAll = { onBrowse(BrowseKind.GENRES, isTv, 0, 0, "دسته‌بندی‌ها") }
+            ) { g ->
+                CategoryTile(g.fa, "", { onBrowse(BrowseKind.GENRE, isTv, (if (isTv) g.tvId else g.movieId) ?: 0, 0, g.fa) })
+            }
+        }
+
+        item(key = "ratings") {
+            MediaRail(
+                title = "بر اساس امتیاز",
+                items = listOf(9, 8, 7, 6), loading = false, failed = false, onRetry = {},
+                onSeeAll = { onBrowse(BrowseKind.RATINGS, isTv, 0, 0, "بر اساس امتیاز") }
+            ) { n ->
+                CategoryTile("امتیاز $n+", "از ۱۰", { onBrowse(BrowseKind.RATING, isTv, 0, n, "امتیاز $n+") })
+            }
+        }
+
+        items(restBlock, key = { "m2-" + it.key }) { rail ->
+            MediaRail(
+                title = rail.title, items = rail.items,
+                loading = rail.loading, failed = rail.failed,
+                onRetry = { vm.retryRail(tab, rail.key) },
+                onSeeAll = if (rail.key == "top") ({ onBrowse(BrowseKind.TOP250, isTv, 0, 0, top250Title) }) else null
+            ) { item -> PosterCard(item, onMediaClick) }
         }
     }
 }
@@ -284,6 +366,29 @@ private fun ResultsContent(
     onMediaClick  : (MediaItem) -> Unit,
     onPersonClick : (id: Int, name: String) -> Unit
 ) {
+    if (state.scope == SearchScope.People && state.query.trim().length >= 2) {
+        MediaGrid(
+            list       = state.people,
+            itemKey    = { it.id },
+            loading    = state.searching || state.loadingMore,
+            error      = state.error,
+            emptyText  = if (state.searched) "بازیگر یا کارگردانی با این نام پیدا نشد." else "",
+            endReached = state.endReached,
+            onLoadMore = vm::loadMore,
+            onRetry    = vm::retry,
+            modifier   = Modifier.fillMaxSize()
+        ) { person ->
+            GlassPersonCard(
+                name      = person.name,
+                subtitle  = localizedDepartment(person.department),
+                photoUrl  = person.photoUrl,
+                onClick   = { onPersonClick(person.id, person.name) },
+                fillWidth = true
+            )
+        }
+        return
+    }
+
     Column(Modifier.fillMaxSize()) {
         ActiveFilters(state.filters, vm::setFilters)
 
@@ -315,7 +420,11 @@ private fun ResultsContent(
                                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                     Text("آثار ${focus.name}", color = CinemaText, style = MaterialTheme.typography.titleMedium)
                                     Text("${state.results.size} فیلم و سریال", color = CinemaMuted, style = MaterialTheme.typography.bodySmall)
-                                    Text("برای دیدن اطلاعات، روی عکس بزنید", color = CinemaHint, style = MaterialTheme.typography.labelSmall)
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        PersonRole.values().forEach { r ->
+                                            GlassChip(r.label, state.role == r, { vm.setRole(r) })
+                                        }
+                                    }
                                 }
                             }
                         }

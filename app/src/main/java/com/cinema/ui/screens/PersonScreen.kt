@@ -25,7 +25,7 @@ import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Place
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
+import com.cinema.ui.components.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -49,6 +49,14 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import coil.compose.AsyncImage
 import com.cinema.data.AppPrefs
+import com.cinema.ui.theme.CinemaRed
+import com.cinema.ui.components.GlassButtonStyle
+import com.cinema.ui.components.GlassButton
+import com.cinema.data.api.TranslateApi
+import com.cinema.data.I18n
+import kotlinx.coroutines.launch
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.material.icons.rounded.Translate
 import com.cinema.data.api.WikiApi
 import com.cinema.data.api.tmdbImage
 import com.cinema.data.model.MediaItem
@@ -86,6 +94,13 @@ fun PersonScreen(
     var showAllWorks by rememberSaveable { mutableStateOf(false) }
     val context = LocalContext.current
     var wiki by remember { mutableStateOf<String?>(null) }
+    val translateTl = AppPrefs.translateLang(context)
+    val translateLabel = I18n.languages.firstOrNull { it.code == translateTl }?.label ?: translateTl
+    var bioTranslation by remember { mutableStateOf<String?>(null) }
+    var showBioTranslation by remember { mutableStateOf(false) }
+    var bioTranslating by remember { mutableStateOf(false) }
+    var bioTranslateFailed by remember { mutableStateOf(false) }
+    val translateScope = rememberCoroutineScope()
 
     LaunchedEffect(personId) { vm.load(personId) }
 
@@ -144,7 +159,7 @@ fun PersonScreen(
                                 GlassSectionHeader("معرفی")
                                 Spacer(Modifier.height(10.dp))
                                 Text(
-                                    text = intro,
+                                    text = if (showBioTranslation) bioTranslation ?: intro else intro,
                                     color = CinemaMuted,
                                     style = MaterialTheme.typography.bodyMedium.copy(textDirection = TextDirection.Content),
                                     maxLines = if (bioExpanded) Int.MAX_VALUE else 4,
@@ -171,6 +186,45 @@ fun PersonScreen(
                                             tint = CinemaPrimaryLight,
                                             modifier = Modifier.size(20.dp)
                                         )
+                                    }
+                                }
+                                val arabicScript = Regex("[\u0600-\u06FF]").containsMatchIn(intro)
+                                val canTranslate = when (translateTl) {
+                                    "fa", "ar" -> !arabicScript
+                                    "en"       -> arabicScript
+                                    else       -> true
+                                }
+                                if (canTranslate) {
+                                    Spacer(Modifier.height(8.dp))
+                                    GlassButton(
+                                        text = when {
+                                            bioTranslating           -> "در حال ترجمه…"
+                                            showBioTranslation       -> "نمایش متن اصلی"
+                                            bioTranslation != null   -> "نمایش ترجمه ($translateLabel)"
+                                            else                     -> "ترجمه به $translateLabel"
+                                        },
+                                        onClick = {
+                                            if (bioTranslation != null) {
+                                                showBioTranslation = !showBioTranslation
+                                            } else if (!bioTranslating) {
+                                                bioTranslating = true; bioTranslateFailed = false
+                                                translateScope.launch {
+                                                    runCatching { TranslateApi.translate(intro, translateTl) }
+                                                        .onSuccess { bioTranslation = it; showBioTranslation = true }
+                                                        .onFailure { bioTranslateFailed = true }
+                                                    bioTranslating = false
+                                                }
+                                            }
+                                        },
+                                        icon = Icons.Rounded.Translate,
+                                        style = GlassButtonStyle.Glass,
+                                        enabled = !bioTranslating,
+                                        loading = bioTranslating,
+                                        height = 46.dp,
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                    if (bioTranslateFailed) {
+                                        Text("ترجمه انجام نشد. بعداً دوباره تلاش کنید.", color = CinemaRed, style = MaterialTheme.typography.bodySmall)
                                     }
                                 }
                                 if (wiki != null) {

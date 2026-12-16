@@ -1,5 +1,6 @@
 package com.cinema.ui.screens
 
+import com.cinema.data.I18n
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -23,6 +24,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.ExpandLess
@@ -31,7 +34,7 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Translate
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
+import com.cinema.ui.components.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -236,7 +239,7 @@ fun DetailScreen(
     val chosenServerUrl = if (source < torrentSource) urlFor(source) else null
     // The download sheet extracts the video link of the chosen server (server 1 when torrent is chosen).
     val watchUrl = remember(item.tmdbId, item.isTv, selectedSeason, selectedEpisode, subLang, source) {
-        urlFor(if (source < torrentSource) source else 0)
+        urlFor(if (source < torrentSource) source else Server2.extractableIndex)
     }
 
     val directors = remember(details) {
@@ -319,6 +322,26 @@ fun DetailScreen(
                     level = GlassLevel.OnImage,
                     modifier = Modifier
                         .align(Alignment.TopStart)
+                        .statusBarsPadding()
+                        .padding(8.dp)
+                )
+
+                // Heart: add to / remove from "my list"
+                val isFavorite = com.cinema.data.Favorites.contains(item)
+                GlassIconButton(
+                    icon = if (isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                    contentDescription = if (isFavorite) "حذف از علاقه‌مندی‌ها" else "افزودن به علاقه‌مندی‌ها",
+                    onClick = {
+                        val saved = com.cinema.data.Favorites.toggle(context, item)
+                        android.widget.Toast.makeText(
+                            context, if (saved) "به علاقه‌مندی‌ها اضافه شد" else "از علاقه‌مندی‌ها حذف شد",
+                            android.widget.Toast.LENGTH_SHORT
+                        ).show()
+                    },
+                    selected = isFavorite,
+                    level = GlassLevel.OnImage,
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
                         .statusBarsPadding()
                         .padding(8.dp)
                 )
@@ -572,16 +595,20 @@ fun DetailScreen(
                                     }
                                 }
 
-                                if (state.overviewIsEnglish) {
+                                val translateTl = AppPrefs.translateLang(context)
+                                val translateLabel = I18n.languages.firstOrNull { it.code == translateTl }?.label ?: translateTl
+                                val canTranslate = if (state.overviewIsEnglish) translateTl != "en"
+                                    else !AppPrefs.contentLang(context).startsWith(translateTl)
+                                if (canTranslate) {
                                     Spacer(Modifier.height(8.dp))
                                     GlassButton(
                                         text = when {
                                             state.translating         -> "در حال ترجمه…"
                                             showPersian               -> "نمایش متن اصلی"
-                                            state.translation != null -> "نمایش ترجمه فارسی"
-                                            else                      -> "ترجمه به فارسی"
+                                            state.translation != null -> "نمایش ترجمه ($translateLabel)"
+                                            else                      -> "ترجمه به $translateLabel"
                                         },
-                                        onClick = vm::toggleTranslation,
+                                        onClick = { vm.toggleTranslation(translateTl) },
                                         icon = Icons.Rounded.Translate,
                                         style = GlassButtonStyle.Glass,
                                         enabled = !state.translating,
@@ -631,7 +658,7 @@ fun DetailScreen(
             imdbId = imdbId,
             lookupDone = lookupDone,
             serverUrls = Server2.servers.indices.map { urlFor(it) },
-            initialServer = if (source < torrentSource) source else 0,
+            initialServer = if (source < torrentSource) source else Server2.extractableIndex,
             playTitle = if (item.isTv) "${item.title} S${selectedSeason}E${selectedEpisode}" else item.title,
             onPlay = onPlay,
             onDismiss = { showDownload = false },
