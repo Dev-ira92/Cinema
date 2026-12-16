@@ -2,86 +2,304 @@ package com.cinema.data.api
 
 import android.net.Uri
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONArray
 import org.json.JSONObject
+import java.util.Locale
 import java.util.concurrent.TimeUnit
 
-/** One downloadable torrent for a movie. */
+/** One torrent result normalized across all search providers. */
 data class TorrentOption(
     val quality: String,
-    val type   : String,
-    val size   : String,
-    val seeds  : Int,
-    val magnet : String
+    val type: String,
+    val size: String,
+    val seeds: Int,
+    val magnet: String,
+    val source: String = "",
+    val title: String = "",
+    val leechers: Int = 0,
+    val sizeBytes: Long = 0L
 )
 
+data class TorrentSourceStatus(
+    val source: String,
+    val succeeded: Boolean,
+    val resultCount: Int = 0
+)
+
+data class TorrentSearchResponse(
+    val options: List<TorrentOption>,
+    val sources: List<TorrentSourceStatus>
+) {
+    val successfulSources: Int get() = sources.count { it.succeeded }
+}
+
 /**
- * Looks up torrents for a movie by IMDb id (YTS public API, movies only) and builds magnet links.
- * Returns null when no mirror could be reached (network error), an empty list when the movie has no torrents.
+ * Multi-source torrent search. Providers are queried independently so one unavailable
+ * index does not prevent results from the others being shown.
+ *
+ * Supported public providers: YTS (movies with IMDb ID), Knaben, TorrentsCSV and APIBay.
+ * This class only discovers releases; the existing jlibtorrent engine remains responsible
+ * for streaming the selected magnet.
  */
 object TorrentApi {
-    private val MIRRORS = listOf("https://yts.mx", "https://yts.lt", "https://yts.am")
+    private val YTS_MIRRORS = listOf("https://yts.mx", "https://yts.lt", "https://yts.am")
 
     private val TRACKERS = listOf(
         "udp://open.demonii.com:1337/announce",
         "udp://tracker.opentrackr.org:1337/announce",
         "udp://tracker.openbittorrent.com:80",
-        "udp://tracker.coppersurfer.tk:6969",
         "udp://p4p.arenabg.com:1337",
-        "udp://tracker.leechers-paradise.org:6969"
+        "udp://tracker.torrent.eu.org:451/announce"
     )
 
     private val client = OkHttpClient.Builder()
-        .connectTimeout(8, TimeUnit.SECONDS)
-        .readTimeout(12, TimeUnit.SECONDS)
+        .connectTimeout(9, TimeUnit.SECONDS)
+        .readTimeout(16, TimeUnit.SECONDS)
+        .callTimeout(22, TimeUnit.SECONDS)
         .build()
 
-    suspend fun forMovie(imdbId: String, title: String): List<TorrentOption>? =
-        withContext(Dispatchers.IO) {
-            for (host in MIRRORS) {
-                val result = runCatching { query(host, imdbId, title) }.getOrNull()
-                if (result != null) return@withContext result
-            }
-            null
+    /**
+     * Search all configured public sources. A null response means every provider failed
+     * at the transport/API level; an empty options list means sources answered but found none.
+     */
+    suspend fun search(
+        title: String,
+        year: String,
+        isTv: Boolean,
+        imdbId: String?,
+        season: Int?,
+        episode: Int?
+    ): TorrentSearchResponse? = coroutineScope {
+        val query = buildQuery(title, year, isTv, season, episode)
+        if (query.isBlank()) return@coroutineScope TorrentSearchResponse(emptyList(), emptyList())
+
+        val jobs = mutableListOf(
+            async(Dispatchers.IO) { sourceResult("Knaben") { searchKnaben(query) } },
+            async(Dispatchers.IO) { sourceResult("TorrentsCSV") { searchTorrentsCsv(query) } },
+            async(Dispatchers.IO) { sourceResult("The Pirate Bay") { searchApiBay(query) } }
+        )
+        if (!isTv && !imdbId.isNullOrBlank()) {
+            jobs += async(Dispatchers.IO) { sourceResult("YTS") { searchYts(imdbId, title) } }
         }
 
-    private fun query(host: String, imdbId: String, title: String): List<TorrentOption> {
-        val req = Request.Builder()
-            .url("$host/api/v2/list_movies.json?query_term=$imdbId&limit=5")
-            .header("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/124.0 Safari/537.36")
+        val results = jobs.awaitAll()
+        if (results.none { it.first }) return@coroutineScope null
+
+        val merged = results.flatMap { it.second }
+            .filter { it.magnet.startsWith("magnet:?", ignoreCase = true) }
+            .distinctBy { dedupeKey(it) }
+            .sortedWith(compareByDescending<TorrentOption> { it.seeds }.thenBy { it.sizeBytes })
+            .take(80)
+
+        TorrentSearchResponse(
+            options = merged,
+            sources = results.map { (ok, items, name) -> TorrentSourceStatus(name, ok, items.size) }
+        )
+    }
+
+    /** Backwards-compatible entry point for any older caller. */
+    suspend fun forMovie(imdbId: String, title: String): List<TorrentOption>? =
+        search(title, "", false, imdbId, null, null)?.options
+
+    private suspend fun sourceResult(
+        name: String,
+        block: suspend () -> List<TorrentOption>
+    ): Triple<Boolean, List<TorrentOption>, String> = try {
+        Triple(true, block(), name)
+    } catch (_: Exception) {
+        Triple(false, emptyList(), name)
+    }
+
+    private fun buildQuery(title: String, year: String, isTv: Boolean, season: Int?, episode: Int?): String {
+        val base = title.trim()
+        if (base.isBlank()) return ""
+        if (isTv && season != null && episode != null) {
+            return "$base S${season.toString().padStart(2, '0')}E${episode.toString().padStart(2, '0')}"
+        }
+        return if (!isTv && year.isNotBlank()) "$base $year" else base
+    }
+
+    private fun searchKnaben(query: String): List<TorrentOption> {
+        val body = JSONObject().apply {
+            put("search_type", "100%")
+            put("search_field", "title")
+            put("query", query)
+            put("order_by", "seeders")
+            put("order_direction", "desc")
+            put("size", 60)
+            put("hide_unsafe", true)
+            put("hide_xxx", true)
+        }.toString().toRequestBody("application/json; charset=utf-8".toMediaType())
+        val request = Request.Builder()
+            .url("https://api.knaben.org/v1")
+            .post(body)
+            .header("User-Agent", USER_AGENT)
             .build()
-        client.newCall(req).execute().use { resp ->
-            if (!resp.isSuccessful) error("http ${resp.code}")
-            val data   = JSONObject(resp.body?.string().orEmpty()).optJSONObject("data")
-            val movies = data?.optJSONArray("movies") ?: return emptyList()
+        val root = executeJsonObject(request)
+        val hits = root.optJSONArray("hits") ?: JSONArray()
+        val out = mutableListOf<TorrentOption>()
+        for (i in 0 until hits.length()) {
+            val item = hits.optJSONObject(i) ?: continue
+            val name = item.optString("title").trim()
+            val hash = item.optString("hash").trim()
+            val magnet = item.optString("magnetUrl").takeIf { it.startsWith("magnet:") }
+                ?: hash.takeIf { it.isNotBlank() }?.let { magnet(it, name) }
+                ?: continue
+            if (name.isBlank()) continue
+            val bytes = item.optLong("bytes", 0L)
+            out += option(name, "Knaben", item.optInt("seeders"), 0, bytes, magnet)
+        }
+        return out
+    }
+
+    private fun searchTorrentsCsv(query: String): List<TorrentOption> {
+        val url = okhttp3.HttpUrl.Builder()
+            .scheme("https").host("torrents-csv.com").addPathSegments("service/search")
+            .addQueryParameter("q", query)
+            .addQueryParameter("size", "50")
+            .build()
+        val request = Request.Builder().url(url).get().header("User-Agent", USER_AGENT).build()
+        val root = executeJsonObject(request)
+        val torrents = root.optJSONArray("torrents") ?: JSONArray()
+        val out = mutableListOf<TorrentOption>()
+        for (i in 0 until torrents.length()) {
+            val item = torrents.optJSONObject(i) ?: continue
+            val name = item.optString("name").trim()
+            val hash = item.optString("infohash").trim()
+            if (name.isBlank() || hash.isBlank()) continue
+            val bytes = item.optLong("size_bytes", 0L)
+            out += option(
+                name, "TorrentsCSV", item.optInt("seeders"), item.optInt("leechers"),
+                bytes, magnet(hash, name)
+            )
+        }
+        return out
+    }
+
+    private fun searchApiBay(query: String): List<TorrentOption> {
+        val url = okhttp3.HttpUrl.Builder()
+            .scheme("https").host("apibay.org").addPathSegments("q.php")
+            .addQueryParameter("q", query)
+            .build()
+        val request = Request.Builder().url(url).get().header("User-Agent", USER_AGENT).build()
+        val array = executeJsonArray(request)
+        val out = mutableListOf<TorrentOption>()
+        for (i in 0 until array.length()) {
+            val item = array.optJSONObject(i) ?: continue
+            val name = item.optString("name").trim()
+            val hash = item.optString("info_hash").trim()
+            if (name.isBlank() || hash.isBlank() || hash.all { it == '0' }) continue
+            val bytes = item.optLong("size", 0L)
+            out += option(
+                name, "The Pirate Bay", item.optInt("seeders"), item.optInt("leechers"),
+                bytes, magnet(hash, name)
+            )
+        }
+        return out
+    }
+
+    private fun searchYts(imdbId: String, title: String): List<TorrentOption> {
+        for (host in YTS_MIRRORS) {
+            val url = okhttp3.HttpUrl.Builder()
+                .scheme("https").host(host.removePrefix("https://"))
+                .addPathSegments("api/v2/list_movies.json")
+                .addQueryParameter("query_term", imdbId)
+                .addQueryParameter("limit", "5")
+                .build()
+            val request = Request.Builder().url(url).get().header("User-Agent", USER_AGENT).build()
+            val root = runCatching { executeJsonObject(request) }.getOrNull() ?: continue
+            val movies = root.optJSONObject("data")?.optJSONArray("movies") ?: continue
             val out = mutableListOf<TorrentOption>()
             for (i in 0 until movies.length()) {
-                val m = movies.getJSONObject(i)
-                if (!m.optString("imdb_code").equals(imdbId, ignoreCase = true)) continue
-                val torrents = m.optJSONArray("torrents") ?: continue
+                val movie = movies.optJSONObject(i) ?: continue
+                if (!movie.optString("imdb_code").equals(imdbId, ignoreCase = true)) continue
+                val torrents = movie.optJSONArray("torrents") ?: continue
                 for (j in 0 until torrents.length()) {
-                    val t    = torrents.getJSONObject(j)
-                    val hash = t.optString("hash")
+                    val torrent = torrents.optJSONObject(j) ?: continue
+                    val hash = torrent.optString("hash").trim()
                     if (hash.isBlank()) continue
+                    val name = movie.optString("title_long").ifBlank { title }
+                    val quality = torrent.optString("quality").ifBlank { qualityFrom(name) }
                     out += TorrentOption(
-                        quality = t.optString("quality"),
-                        type    = t.optString("type"),
-                        size    = t.optString("size"),
-                        seeds   = t.optInt("seeds"),
-                        magnet  = magnet(hash, m.optString("title_long").ifBlank { title })
+                        quality = quality,
+                        type = torrent.optString("type").ifBlank { "YTS" },
+                        size = torrent.optString("size"),
+                        seeds = torrent.optInt("seeds"),
+                        magnet = magnet(hash, name),
+                        source = "YTS",
+                        title = name,
+                        leechers = torrent.optInt("peers")
                     )
                 }
             }
             return out
         }
+        error("YTS sources unavailable")
     }
 
-    private fun magnet(hash: String, name: String): String =
-        buildString {
-            append("magnet:?xt=urn:btih:").append(hash)
-            append("&dn=").append(Uri.encode(name))
-            TRACKERS.forEach { append("&tr=").append(Uri.encode(it)) }
+    private fun executeJsonObject(request: Request): JSONObject {
+        client.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) error("HTTP ${response.code}")
+            return JSONObject(response.body?.string().orEmpty())
         }
+    }
+
+    private fun executeJsonArray(request: Request): JSONArray {
+        client.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) error("HTTP ${response.code}")
+            return JSONArray(response.body?.string().orEmpty())
+        }
+    }
+
+    private fun option(
+        name: String,
+        source: String,
+        seeds: Int,
+        leechers: Int,
+        bytes: Long,
+        magnet: String
+    ) = TorrentOption(
+        quality = qualityFrom(name),
+        type = source,
+        size = formatSize(bytes),
+        seeds = seeds,
+        magnet = magnet,
+        source = source,
+        title = name,
+        leechers = leechers,
+        sizeBytes = bytes
+    )
+
+    private fun qualityFrom(name: String): String {
+        val match = Regex("(?i)(2160p|1080p|720p|480p|4k|uhd|web-dl|webrip|bluray)").find(name)
+        return match?.value?.uppercase(Locale.ROOT) ?: "کیفیت نامشخص"
+    }
+
+    private fun formatSize(bytes: Long): String = when {
+        bytes <= 0L -> "حجم نامشخص"
+        bytes >= 1L shl 30 -> "%.2f GB".format(Locale.US, bytes / (1L shl 30).toDouble())
+        bytes >= 1L shl 20 -> "%.0f MB".format(Locale.US, bytes / (1L shl 20).toDouble())
+        else -> "${bytes / 1024} KB"
+    }
+
+    private fun dedupeKey(option: TorrentOption): String {
+        val hash = Regex("(?i)btih:([a-f0-9]{32,40})").find(option.magnet)?.groupValues?.getOrNull(1)
+        return hash?.lowercase(Locale.ROOT)
+            ?: option.title.lowercase(Locale.ROOT).replace(Regex("[^\\p{L}\\p{N}]"), "")
+    }
+
+    private fun magnet(hash: String, name: String): String = buildString {
+        append("magnet:?xt=urn:btih:").append(hash)
+        if (name.isNotBlank()) append("&dn=").append(Uri.encode(name))
+        TRACKERS.forEach { append("&tr=").append(Uri.encode(it)) }
+    }
+
+    private const val USER_AGENT = "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/124.0 Mobile Safari/537.36"
 }
