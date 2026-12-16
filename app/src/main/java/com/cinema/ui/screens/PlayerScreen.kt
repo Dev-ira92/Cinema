@@ -578,10 +578,26 @@ private fun PlayerContent(
                     .build()
             }
 
+            // Subtitles bundled in the selected torrent are local WebVTT files.
+            // Add them to the same subtitle track list used by every video source/server.
+            val torrentEpisode = Regex("/(?:tv|series)/(?:\\d+)/(\\d+)/(\\d+)", RegexOption.IGNORE_CASE).find(url)
+            val torrentSeason = torrentEpisode?.groupValues?.get(1)?.toIntOrNull()
+            val torrentEpisodeNumber = torrentEpisode?.groupValues?.get(2)?.toIntOrNull()
+            val torrentSubtitleTracks = com.cinema.data.TorrentStreamer.subtitlesFor(title, torrentSeason, torrentEpisodeNumber)
+            val torrentConfigs = torrentSubtitleTracks.map { f ->
+                val lang = langKey(f.language.orEmpty()).ifBlank { null }
+                ExoMediaItem.SubtitleConfiguration.Builder(Uri.parse(f.localUri))
+                    .setMimeType(MimeTypes.TEXT_VTT)
+                    .setLanguage(lang)
+                    .setLabel("تورنت · ${f.label}")
+                    .setSelectionFlags(if (lang != null && lang == prefLang) C.SELECTION_FLAG_DEFAULT else 0)
+                    .build()
+            }
+
             val mediaItem = ExoMediaItem.Builder()
                 .setUri(Uri.parse(sUrl))
                 .apply { if (sUrl.contains(".m3u8") || TOKEN_PLAYLIST.containsMatchIn(sUrl)) setMimeType(MimeTypes.APPLICATION_M3U8) }
-                .setSubtitleConfigurations((tsdbConfigs + subConfigs + wyzieConfigs).distinctBy { it.uri.toString() }.take(10))
+                .setSubtitleConfigurations((torrentConfigs + tsdbConfigs + subConfigs + wyzieConfigs).distinctBy { it.uri.toString() }.take(16))
                 .build()
 
             try {
