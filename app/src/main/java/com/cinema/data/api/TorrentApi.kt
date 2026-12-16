@@ -90,13 +90,17 @@ object TorrentApi {
         unit3dUrl: String? = null,
         unit3dToken: String? = null,
         enabledProviders: Set<String>? = null,
-        providerOrder: List<String>? = null
+        providerOrder: List<String>? = null,
+        jackettUrl: String? = null,
+        jackettApiKey: String? = null,
+        prowlarrUrl: String? = null,
+        prowlarrApiKey: String? = null
     ): TorrentSearchResponse? = coroutineScope {
         val query = buildQuery(title, year, isTv, season, episode)
         if (query.isBlank()) return@coroutineScope TorrentSearchResponse(emptyList(), emptyList())
 
-        val enabled = enabledProviders ?: setOf("knaben", "torrentscsv", "thepiratebay", "nyaa", "yts", "subsplease", "unit3d")
-        val order = providerOrder ?: listOf("knaben", "torrentscsv", "thepiratebay", "nyaa", "yts", "subsplease", "unit3d")
+        val enabled = enabledProviders ?: setOf("knaben", "torrentscsv", "thepiratebay", "nyaa", "yts", "subsplease", "unit3d", "jackett", "prowlarr")
+        val order = providerOrder ?: listOf("knaben", "torrentscsv", "thepiratebay", "nyaa", "yts", "subsplease", "unit3d", "jackett", "prowlarr")
         val jobs = mutableListOf<kotlinx.coroutines.Deferred<Triple<Boolean, List<TorrentOption>, String>>>()
         order.forEach { provider ->
             if (provider !in enabled) return@forEach
@@ -109,6 +113,12 @@ object TorrentApi {
                 "subsplease" -> if (isTv) jobs += async(Dispatchers.IO) { sourceResult("SubsPlease") { searchSubsPlease(query) } }
                 "unit3d" -> if (!unit3dUrl.isNullOrBlank() && !unit3dToken.isNullOrBlank()) {
                     jobs += async(Dispatchers.IO) { sourceResult("UNIT3D") { searchUnit3d(unit3dUrl, unit3dToken, query, imdbId) } }
+                }
+                "jackett" -> if (!jackettUrl.isNullOrBlank() && !jackettApiKey.isNullOrBlank()) {
+                    jobs += async(Dispatchers.IO) { sourceResult("Jackett") { searchJackett(jackettUrl, jackettApiKey, query) } }
+                }
+                "prowlarr" -> if (!prowlarrUrl.isNullOrBlank() && !prowlarrApiKey.isNullOrBlank()) {
+                    jobs += async(Dispatchers.IO) { sourceResult("Prowlarr") { searchProwlarr(prowlarrUrl, prowlarrApiKey, query) } }
                 }
             }
         }
@@ -131,6 +141,8 @@ object TorrentApi {
                         "YTS" -> "yts"
                         "SubsPlease" -> "subsplease"
                         "UNIT3D" -> "unit3d"
+                        "Jackett" -> "jackett"
+                        "Prowlarr" -> "prowlarr"
                         else -> ""
                     }
                     order.indexOf(id).let { if (it < 0) Int.MAX_VALUE else it }
@@ -385,6 +397,123 @@ object TorrentApi {
         }
         return out
     }
+
+    /** Query Jackett's documented aggregate Torznab feed (XML). */
+    private fun searchJackett(baseUrl: String, apiKey: String, query: String): List<TorrentOption> {
+        val base = requireSecureIndexerUrl(baseUrl, "Jackett")
+        val url = base.newBuilder()
+            .addPathSegments("api/v2.0/indexers/all/results/torznab/api")
+            .addQueryParameter("apikey", apiKey)
+            .addQueryParameter("t", "search")
+            .addQueryParameter("q", query)
+            .build()
+        val request = Request.Builder().url(url).get()
+            .header("Accept", "application/xml, text/xml")
+            .header("User-Agent", USER_AGENT).build()
+        val xml = client.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) error("HTTP ${response.code}")
+            response.body?.string().orEmpty()
+        }
+        val parser = Xml.newPullParser()
+        parser.setInput(StringReader(xml))
+        val out = mutableListOf<TorrentOption>()
+        var event = parser.eventType
+        var inItem = false
+        var currentTag = ""
+        var name = ""
+        var magnetValue = ""
+        var hash = ""
+        var seeds = 0
+        var leechers = 0
+        var bytes = 0L
+        while (event != XmlPullParser.END_DOCUMENT) {
+            when (event) {
+                XmlPullParser.START_TAG -> {
+                    val tag = parser.name.substringAfter(':').lowercase(Locale.ROOT)
+                    if (tag == "item") {
+                        inItem = true; name = ""; magnetValue = ""; hash = ""
+                        seeds = 0; leechers = 0; bytes = 0L
+                    }
+                    if (inItem) {
+                        currentTag = tag
+                        if (tag == "enclosure") {
+                            parser.getAttributeValue(null, "url")?.takeIf { it.startsWith("magnet:", true) }?.let { magnetValue = it }
+                        }
+                        if (tag == "attr") {
+                            val attrName = parser.getAttributeValue(null, "name")?.lowercase(Locale.ROOT).orEmpty()
+                            val attrValue = parser.getAttributeValue(null, "value").orEmpty()
+                            when (attrName) {
+                                "magneturl", "magnet" -> if (attrValue.startsWith("magnet:", true)) magnetValue = attrValue
+                                "infohash" -> hash = attrValue
+                                "seeders" -> seeds = attrValue.toIntOrNull() ?: seeds
+                                "peers", "leechers" -> leechers = attrValue.toIntOrNull() ?: leechers
+                                "size" -> bytes = attrValue.toLongOrNull() ?: bytes
+                            }
+                        }
+                    }
+                }
+                XmlPullParser.TEXT, XmlPullParser.CDSECT -> if (inItem) {
+                    val value = parser.text.orEmpty().trim()
+                    when (currentTag) {
+                        "title" -> if (value.isNotBlank()) name = value
+                        "link" -> if (value.startsWith("magnet:", true)) magnetValue = value
+                    }
+                }
+                XmlPullParser.END_TAG -> {
+                    val tag = parser.name.substringAfter(':').lowercase(Locale.ROOT)
+                    if (tag == "item" && inItem) {
+                        val magnetLink = magnetValue.takeIf { it.startsWith("magnet:", true) }
+                            ?: hash.takeIf { it.matches(Regex("(?i)^[a-f0-9]{40}$")) }?.let { magnet(it, name) }
+                        if (name.isNotBlank() && magnetLink != null) {
+                            out += option(name, "Jackett", seeds, leechers, bytes, magnetLink)
+                        }
+                        inItem = false; currentTag = ""
+                    } else if (inItem && currentTag == tag) currentTag = ""
+                }
+            }
+            event = parser.next()
+        }
+        return out
+    }
+
+    /** Query a self-hosted Prowlarr instance using its API-key header. */
+    private fun searchProwlarr(baseUrl: String, apiKey: String, query: String): List<TorrentOption> {
+        val base = requireSecureIndexerUrl(baseUrl, "Prowlarr")
+        val url = base.newBuilder()
+            .addPathSegments("api/v1/search")
+            .addQueryParameter("query", query)
+            .addQueryParameter("type", "search")
+            .addQueryParameter("indexerIds", "-2")
+            .addQueryParameter("limit", "50")
+            .build()
+        val request = Request.Builder().url(url).get()
+            .header("Accept", "application/json")
+            .header("X-Api-Key", apiKey)
+            .header("User-Agent", USER_AGENT).build()
+        val results = executeJsonArray(request)
+        val out = mutableListOf<TorrentOption>()
+        for (i in 0 until results.length()) {
+            val item = results.optJSONObject(i) ?: continue
+            val name = item.optString("title").trim()
+            if (name.isBlank()) continue
+            val magnetValue = item.optString("magnetUrl").ifBlank { item.optString("magnet") }
+            val hash = extractInfoHash(magnetValue)
+                ?: item.optString("infoHash").takeIf { it.matches(Regex("(?i)^[a-f0-9]{40}$")) }
+            val magnetLink = magnetValue.takeIf { it.startsWith("magnet:", true) }
+                ?: hash?.let { magnet(it, name) } ?: continue
+            out += option(name, "Prowlarr", item.optInt("seeders"), item.optInt("leechers"), item.optLong("size"), magnetLink)
+        }
+        return out
+    }
+
+    private fun requireSecureIndexerUrl(value: String, label: String): okhttp3.HttpUrl {
+        val parsed = value.trim().trimEnd('/').toHttpUrlOrNull() ?: error("Invalid $label URL")
+        if (parsed.scheme != "https") error("$label server must use HTTPS")
+        return parsed
+    }
+
+    private fun extractInfoHash(magnetLink: String): String? =
+        Regex("(?i)xt=urn:btih:([a-f0-9]{40})").find(magnetLink)?.groupValues?.getOrNull(1)
 
     private fun searchYts(imdbId: String, title: String): List<TorrentOption> {
         for (host in YTS_MIRRORS) {
