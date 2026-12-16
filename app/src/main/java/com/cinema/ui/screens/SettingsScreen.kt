@@ -313,20 +313,20 @@ private fun LanguagePage() {
 private fun TrackersPage() {
     val context = LocalContext.current
     var trackerUrl by rememberSaveable { mutableStateOf(AppPrefs.unit3dUrl(context)) }
-    var apiToken by rememberSaveable { mutableStateOf(AppPrefs.unit3dToken(context)) }
+    var apiToken by remember { mutableStateOf(AppPrefs.unit3dToken(context)) }
     var showToken by rememberSaveable { mutableStateOf(false) }
     var providerOrder by remember { mutableStateOf(AppPrefs.torrentProviderOrder(context)) }
     var enabledProviders by remember { mutableStateOf(AppPrefs.enabledTorrentProviders(context)) }
     var jackettUrl by rememberSaveable { mutableStateOf(AppPrefs.jackettUrl(context)) }
-    var jackettKey by rememberSaveable { mutableStateOf(AppPrefs.jackettApiKey(context)) }
+    var jackettKey by remember { mutableStateOf(AppPrefs.jackettApiKey(context)) }
     var showJackettKey by rememberSaveable { mutableStateOf(false) }
     var prowlarrUrl by rememberSaveable { mutableStateOf(AppPrefs.prowlarrUrl(context)) }
-    var prowlarrKey by rememberSaveable { mutableStateOf(AppPrefs.prowlarrApiKey(context)) }
+    var prowlarrKey by remember { mutableStateOf(AppPrefs.prowlarrApiKey(context)) }
     var showProwlarrKey by rememberSaveable { mutableStateOf(false) }
 
     GlassSettingsGroup("اتصال UNIT3D") {
         Text(
-            "آدرس اصلی Tracker و API Token حساب خود را وارد کن. اطلاعات فقط در حافظه خصوصی برنامه ذخیره می‌شوند. آدرس باید HTTPS باشد.",
+            "آدرس اصلی Tracker و API Token حساب خود را وارد کن. توکن به‌صورت رمزگذاری‌شده با Android Keystore نگهداری می‌شود. آدرس باید HTTPS باشد.",
             color = CinemaHint,
             style = MaterialTheme.typography.bodySmall,
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
@@ -378,7 +378,7 @@ private fun TrackersPage() {
     }
 
     GlassSettingsGroup("اتصال Jackett") {
-        Text("آدرس سرور Jackett و API Key را وارد کن. آدرس باید HTTPS باشد؛ مسیر پایه سرور را در صورت نیاز حفظ کن.",
+        Text("آدرس سرور Jackett و API Key را وارد کن. کلید با Android Keystore رمزگذاری می‌شود؛ آدرس باید HTTPS باشد.",
             color = CinemaHint, style = MaterialTheme.typography.bodySmall,
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp))
         OutlinedTextField(value = jackettUrl, onValueChange = { jackettUrl = it },
@@ -402,7 +402,7 @@ private fun TrackersPage() {
     }
 
     GlassSettingsGroup("اتصال Prowlarr") {
-        Text("آدرس سرور Prowlarr و API Key را وارد کن. آدرس باید HTTPS باشد.",
+        Text("آدرس سرور Prowlarr و API Key را وارد کن. کلید با Android Keystore رمزگذاری می‌شود؛ آدرس باید HTTPS باشد.",
             color = CinemaHint, style = MaterialTheme.typography.bodySmall,
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp))
         OutlinedTextField(value = prowlarrUrl, onValueChange = { prowlarrUrl = it },
