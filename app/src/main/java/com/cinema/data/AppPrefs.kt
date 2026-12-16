@@ -224,29 +224,48 @@ object AppPrefs {
     fun unit3dUrl(context: Context): String =
         prefs(context).getString(KEY_UNIT3D_URL, "") ?: ""
 
-    fun unit3dToken(context: Context): String =
-        prefs(context).getString(KEY_UNIT3D_TOKEN, "") ?: ""
+    fun unit3dToken(context: Context): String = readSecret(context, KEY_UNIT3D_TOKEN)
 
     fun setUnit3dCredentials(context: Context, url: String, token: String) {
-        prefs(context).edit()
-            .putString(KEY_UNIT3D_URL, url.trim().trimEnd('/'))
-            .putString(KEY_UNIT3D_TOKEN, token.trim())
-            .apply()
+        prefs(context).edit().putString(KEY_UNIT3D_URL, url.trim().trimEnd('/')).apply()
+        writeSecret(context, KEY_UNIT3D_TOKEN, token.trim())
     }
 
     // ── Jackett / Prowlarr ─────────────────────────────────────────────────
     fun jackettUrl(context: Context): String = prefs(context).getString(KEY_JACKETT_URL, "") ?: ""
-    fun jackettApiKey(context: Context): String = prefs(context).getString(KEY_JACKETT_KEY, "") ?: ""
+    fun jackettApiKey(context: Context): String = readSecret(context, KEY_JACKETT_KEY)
     fun setJackettCredentials(context: Context, url: String, key: String) {
-        prefs(context).edit().putString(KEY_JACKETT_URL, url.trim().trimEnd('/'))
-            .putString(KEY_JACKETT_KEY, key.trim()).apply()
+        prefs(context).edit().putString(KEY_JACKETT_URL, url.trim().trimEnd('/')).apply()
+        writeSecret(context, KEY_JACKETT_KEY, key.trim())
     }
 
     fun prowlarrUrl(context: Context): String = prefs(context).getString(KEY_PROWLARR_URL, "") ?: ""
-    fun prowlarrApiKey(context: Context): String = prefs(context).getString(KEY_PROWLARR_KEY, "") ?: ""
+    fun prowlarrApiKey(context: Context): String = readSecret(context, KEY_PROWLARR_KEY)
     fun setProwlarrCredentials(context: Context, url: String, key: String) {
-        prefs(context).edit().putString(KEY_PROWLARR_URL, url.trim().trimEnd('/'))
-            .putString(KEY_PROWLARR_KEY, key.trim()).apply()
+        prefs(context).edit().putString(KEY_PROWLARR_URL, url.trim().trimEnd('/')).apply()
+        writeSecret(context, KEY_PROWLARR_KEY, key.trim())
+    }
+
+    /** Read encrypted credentials, migrating older plaintext values once when possible. */
+    private fun readSecret(context: Context, key: String): String {
+        val encrypted = CredentialVault.read(context, key)
+        if (encrypted.isNotEmpty()) return encrypted
+        val legacy = prefs(context).getString(key, "") ?: ""
+        if (legacy.isNotEmpty() && CredentialVault.write(context, key, legacy)) {
+            prefs(context).edit().remove(key).apply()
+            return legacy
+        }
+        return legacy
+    }
+
+    /** Never writes a credential in plaintext. A failed encryption leaves the previous value intact. */
+    private fun writeSecret(context: Context, key: String, value: String) {
+        if (value.isEmpty()) {
+            CredentialVault.remove(context, key)
+            prefs(context).edit().remove(key).apply()
+        } else if (CredentialVault.write(context, key, value)) {
+            prefs(context).edit().remove(key).apply()
+        }
     }
 
 
@@ -293,6 +312,7 @@ object AppPrefs {
     /** Resets every user setting to its default. The fixed TMDB key is not a setting and is unaffected. */
     fun resetAll(context: Context) {
         prefs(context).edit().clear().apply()
+        CredentialVault.clearAll(context)
         UiPrefs.load(context)
         UserProfile.load(context)
         I18n.reload(context)
