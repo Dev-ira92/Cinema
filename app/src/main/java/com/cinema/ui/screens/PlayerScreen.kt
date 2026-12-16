@@ -176,6 +176,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
 import java.util.concurrent.TimeUnit
@@ -522,7 +523,8 @@ private fun PlayerContent(
                     tmdbId = tmdbMatch.groupValues[2],
                     season = tmdbMatch.groupValues[3].toIntOrNull(),
                     episode = tmdbMatch.groupValues[4].toIntOrNull(),
-                    lang = langKey(AppPrefs.subtitleLang(context))
+                    lang = langKey(AppPrefs.subtitleLang(context)),
+                    release = title
                 )
             }
             val tsdbRes = tsdbJob?.let { j -> withTimeoutOrNull(12_000) { j.await() } }
@@ -541,32 +543,49 @@ private fun PlayerContent(
             } ?: emptyList()
 
             val prefLang = langKey(AppPrefs.subtitleLang(context))
-            val subConfigs = subs.toList().distinct().take(8).mapIndexed { i, u ->
-                val clean = u.substringBefore('?')
-                val mime = when (clean.substringAfterLast('.').lowercase()) {
-                    "srt" -> MimeTypes.APPLICATION_SUBRIP
-                    "ass", "ssa" -> MimeTypes.TEXT_SSA
-                    else -> MimeTypes.TEXT_VTT
-                }
-                val name = clean.substringAfterLast('/').substringBeforeLast('.')
-                val lang = guessSubLang(name)
-                ExoMediaItem.SubtitleConfiguration.Builder(Uri.parse(u))
-                    .setMimeType(mime)
-                    .setLanguage(lang)
-                    .setLabel(name.ifBlank { "Subtitle ${i + 1}" })
-                    .setSelectionFlags(if (lang != null && lang == prefLang) C.SELECTION_FLAG_DEFAULT else 0)
-                    .build()
+            // External files are normalized and cached locally. This avoids remote subtitle
+            // hosts breaking mid-playback and fixes legacy Persian/Arabic text encodings.
+            val directExternalConfigs = kotlinx.coroutines.coroutineScope {
+                subs.toList().distinct().take(8).mapIndexed { i, u ->
+                    async {
+                        kotlinx.coroutines.withTimeoutOrNull(7_000) {
+                            val clean = u.substringBefore('?').substringBefore('#')
+                            val ext = clean.substringAfterLast('.', "srt").lowercase()
+                            val name = clean.substringAfterLast('/').substringBeforeLast('.').ifBlank { "Subtitle ${i + 1}" }
+                            val lang = guessSubLang(name)
+                            val cached = com.cinema.data.api.SubtitleFileCache.download(context, u, name, lang, ext)
+                            val uri = cached?.localUri ?: u
+                            val mime = if (cached != null) MimeTypes.TEXT_VTT else when (ext) {
+                                "srt" -> MimeTypes.APPLICATION_SUBRIP
+                                "ass", "ssa" -> MimeTypes.TEXT_SSA
+                                else -> MimeTypes.TEXT_VTT
+                            }
+                            ExoMediaItem.SubtitleConfiguration.Builder(Uri.parse(uri))
+                                .setMimeType(mime).setLanguage(lang).setLabel(name)
+                                .setSelectionFlags(if (lang != null && lang == prefLang) C.SELECTION_FLAG_DEFAULT else 0)
+                                .build()
+                        }
+                    }
+                }.awaitAll().filterNotNull()
             }
-
-            val wyzieConfigs = wyzie.map { f ->
-                val lang = langKey(f.lang).ifBlank { null }
-                ExoMediaItem.SubtitleConfiguration.Builder(Uri.parse(f.url))
-                    .setMimeType(if (f.format == "vtt") MimeTypes.TEXT_VTT else MimeTypes.APPLICATION_SUBRIP)
-                    .setLanguage(lang)
-                    .setLabel(f.label)
-                    .setSelectionFlags(if (lang != null && lang == prefLang) C.SELECTION_FLAG_DEFAULT else 0)
-                    .build()
+            val wyzieExternalConfigs = kotlinx.coroutines.coroutineScope {
+                wyzie.take(8).map { f ->
+                    async {
+                        kotlinx.coroutines.withTimeoutOrNull(7_000) {
+                            val lang = langKey(f.lang).ifBlank { null }
+                            val cached = com.cinema.data.api.SubtitleFileCache.download(context, f.url, f.label, lang, f.format)
+                            val uri = cached?.localUri ?: f.url
+                            ExoMediaItem.SubtitleConfiguration.Builder(Uri.parse(uri))
+                                .setMimeType(if (cached != null || f.format == "vtt") MimeTypes.TEXT_VTT else MimeTypes.APPLICATION_SUBRIP)
+                                .setLanguage(lang).setLabel(f.label)
+                                .setSelectionFlags(if (lang != null && lang == prefLang) C.SELECTION_FLAG_DEFAULT else 0)
+                                .build()
+                        }
+                    }
+                }.awaitAll().filterNotNull()
             }
+            val externalConfigs = (directExternalConfigs + wyzieExternalConfigs)
+                .distinctBy { it.uri.toString() }
 
             val tsdbConfigs = tsdb.map { f ->
                 val lang = langKey(f.lang).ifBlank { null }
@@ -597,7 +616,7 @@ private fun PlayerContent(
             val mediaItem = ExoMediaItem.Builder()
                 .setUri(Uri.parse(sUrl))
                 .apply { if (sUrl.contains(".m3u8") || TOKEN_PLAYLIST.containsMatchIn(sUrl)) setMimeType(MimeTypes.APPLICATION_M3U8) }
-                .setSubtitleConfigurations((torrentConfigs + tsdbConfigs + subConfigs + wyzieConfigs).distinctBy { it.uri.toString() }.take(16))
+                .setSubtitleConfigurations((torrentConfigs + tsdbConfigs + externalConfigs).distinctBy { it.uri.toString() }.take(16))
                 .build()
 
             try {
