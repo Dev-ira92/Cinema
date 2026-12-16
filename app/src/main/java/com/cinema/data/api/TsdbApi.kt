@@ -109,12 +109,24 @@ object TsdbApi {
     }
 
     private fun downloadAndConvert(item: Item): String? {
+        fun download(url: String): String? = runCatching {
+            client.newCall(Request.Builder().url(url).header("User-Agent", "Cinema/1.0").build())
+                .execute().use { response ->
+                    if (!response.isSuccessful) return@use null
+                    val body = response.body ?: return@use null
+                    if (body.contentLength() > 12L * 1024L * 1024L) return@use null
+                    val bytes = body.bytes()
+                    if (bytes.isEmpty() || bytes.size > 12 * 1024 * 1024) return@use null
+                    SubtitleConverter.decode(bytes, body.contentType()?.charset()?.name())
+                }
+        }.getOrNull()
+
         for (u in item.urls) {
-            val raw = get(u) ?: continue
+            val raw = download(u) ?: continue
             // Some endpoints answer with JSON that holds the real link.
             val text = if (raw.trimStart().startsWith("{")) {
                 val link = runCatching { JSONObject(raw).optString("url").ifBlank { JSONObject(raw).optString("link") } }.getOrDefault("")
-                if (link.startsWith("http")) get(link) ?: continue else continue
+                if (link.startsWith("http")) download(link) ?: continue else continue
             } else raw
             val vtt = SubtitleConverter.toVtt(text, item.format)
             if (vtt != null) return vtt

@@ -1,14 +1,42 @@
 package com.cinema.data.api
 
+import java.nio.ByteBuffer
+import java.nio.charset.CodingErrorAction
+import java.nio.charset.Charset
+
 /** Converts SRT / ASS / SSA text into WebVTT, which every ExoPlayer build reads reliably. */
 object SubtitleConverter {
 
+    /** Decode common subtitle encodings, including Persian/Arabic Windows-1256 exports. */
+    fun decode(bytes: ByteArray, declaredCharset: String? = null): String {
+        if (bytes.isEmpty()) return ""
+        if (bytes.size >= 3 && bytes[0] == 0xEF.toByte() && bytes[1] == 0xBB.toByte() && bytes[2] == 0xBF.toByte())
+            return bytes.copyOfRange(3, bytes.size).toString(Charsets.UTF_8)
+        if (bytes.size >= 2 && bytes[0] == 0xFF.toByte() && bytes[1] == 0xFE.toByte())
+            return bytes.copyOfRange(2, bytes.size).toString(Charsets.UTF_16LE)
+        if (bytes.size >= 2 && bytes[0] == 0xFE.toByte() && bytes[1] == 0xFF.toByte())
+            return bytes.copyOfRange(2, bytes.size).toString(Charsets.UTF_16BE)
+
+        if (!declaredCharset.isNullOrBlank()) {
+            runCatching { return Charset.forName(declaredCharset).newDecoder()
+                .onMalformedInput(CodingErrorAction.REPORT).onUnmappableCharacter(CodingErrorAction.REPORT)
+                .decode(ByteBuffer.wrap(bytes)).toString() }
+        }
+        runCatching { return Charsets.UTF_8.newDecoder()
+            .onMalformedInput(CodingErrorAction.REPORT).onUnmappableCharacter(CodingErrorAction.REPORT)
+            .decode(ByteBuffer.wrap(bytes)).toString() }
+        // Persian and Arabic subtitle packs are frequently distributed in Windows-1256.
+        return Charset.forName("windows-1256").decode(ByteBuffer.wrap(bytes)).toString()
+    }
+
     fun toVtt(raw: String, format: String): String? {
-        val text = raw.removePrefix("\uFEFF").replace("\r\n", "\n").replace("\r", "\n").trim()
+        val text = raw.removePrefix("\uFEFF").replace("\u0000", "")
+            .replace("\r\n", "\n").replace("\r", "\n").trim()
         if (text.isEmpty()) return null
+        val ext = format.substringBefore(';').substringAfterLast('.').lowercase()
         return when {
             text.startsWith("WEBVTT") -> text
-            format == "ass" || format == "ssa" || text.contains("[Events]") -> assToVtt(text)
+            ext == "ass" || ext == "ssa" || text.contains("[Events]", ignoreCase = true) -> assToVtt(text)
             else -> srtToVtt(text)
         }
     }
@@ -20,8 +48,8 @@ object SubtitleConverter {
             val lines = block.lines().filter { it.isNotBlank() }
             val ti = lines.indexOfFirst { it.contains("-->") }
             if (ti < 0) return@forEach
-            val time = lines[ti].replace(',', '.').trim()
-            val body = lines.drop(ti + 1).joinToString("\n") { stripTags(it) }.trim()
+            val time = normalizeSrtTime(lines[ti]) ?: return@forEach
+            val body = lines.drop(ti + 1).joinToString("\n") { decodeEntities(stripTags(it)) }.trim()
             if (body.isEmpty()) return@forEach
             sb.append(time).append('\n').append(body).append("\n\n")
             cues++
@@ -50,6 +78,16 @@ object SubtitleConverter {
         }
         return if (cues > 0) sb.toString() else null
     }
+
+    private fun normalizeSrtTime(line: String): String? {
+        val m = Regex("(\\d{1,2}:\\d{2}:\\d{2})[,.](\\d{1,3})\\s*-->\\s*(\\d{1,2}:\\d{2}:\\d{2})[,.](\\d{1,3})").find(line) ?: return null
+        fun stamp(t: String, ms: String) = t.split(":").joinToString(":") { it.padStart(2, '0') } + "." + ms.padEnd(3, '0').take(3)
+        return "${stamp(m.groupValues[1], m.groupValues[2])} --> ${stamp(m.groupValues[3], m.groupValues[4])}"
+    }
+
+    private fun decodeEntities(s: String): String = s
+        .replace("&nbsp;", " ").replace("&amp;", "&").replace("&lt;", "<")
+        .replace("&gt;", ">").replace("&quot;", "\"").replace("&#39;", "'")
 
     /** "0:01:02.34" -> "00:01:02.340" */
     private fun assTime(t: String): String {
