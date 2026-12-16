@@ -15,7 +15,9 @@ object AppPrefs {
         val preferHdr: Boolean = true,
         // prefer_non_cam: rank theatrical releases higher without hiding CAM/TS.
         // show_all: no CAM/TS penalty or filtering. exclude_cam: remove CAM/TS results.
-        val camReleaseMode: String = CAM_MODE_PREFER_NON_CAM
+        val camReleaseMode: String = CAM_MODE_PREFER_NON_CAM,
+        val preferredAudioLanguage: String = "any",
+        val preferredSubtitleLanguage: String = "any"
     )
 
     val subtitleLanguages = listOf(
@@ -81,10 +83,13 @@ object AppPrefs {
     private const val KEY_PICK_HDR = "pick_prefer_hdr"
     private const val KEY_PICK_EXCLUDE_CAM = "pick_exclude_cam" // Legacy key; retained for safe upgrade compatibility.
     private const val KEY_PICK_CAM_RELEASE_MODE = "pick_cam_release_mode"
+    private const val KEY_PICK_AUDIO_LANGUAGE = "pick_audio_language"
+    private const val KEY_PICK_SUBTITLE_LANGUAGE = "pick_subtitle_language"
 
     const val CAM_MODE_PREFER_NON_CAM = "prefer_non_cam"
     const val CAM_MODE_SHOW_ALL = "show_all"
     const val CAM_MODE_EXCLUDE = "exclude_cam"
+    val PICK_LANGUAGE_CODES = setOf("any", "fa", "en", "ar", "tr", "ja", "fr", "de", "ru", "es", "hi")
 
     private fun prefs(context: Context) =
         context.applicationContext.getSharedPreferences(FILE, Context.MODE_PRIVATE)
@@ -338,7 +343,11 @@ object AppPrefs {
             preferHdr = p.getBoolean(KEY_PICK_HDR, true),
             camReleaseMode = p.getString(KEY_PICK_CAM_RELEASE_MODE, CAM_MODE_PREFER_NON_CAM)
                 ?.takeIf { it in setOf(CAM_MODE_PREFER_NON_CAM, CAM_MODE_SHOW_ALL, CAM_MODE_EXCLUDE) }
-                ?: CAM_MODE_PREFER_NON_CAM
+                ?: CAM_MODE_PREFER_NON_CAM,
+            preferredAudioLanguage = p.getString(KEY_PICK_AUDIO_LANGUAGE, "any")
+                ?.takeIf { it in PICK_LANGUAGE_CODES } ?: "any",
+            preferredSubtitleLanguage = p.getString(KEY_PICK_SUBTITLE_LANGUAGE, "any")
+                ?.takeIf { it in PICK_LANGUAGE_CODES } ?: "any"
         )
     }
 
@@ -351,6 +360,8 @@ object AppPrefs {
             .putString(KEY_PICK_CAM_RELEASE_MODE, rules.camReleaseMode.takeIf {
                 it in setOf(CAM_MODE_PREFER_NON_CAM, CAM_MODE_SHOW_ALL, CAM_MODE_EXCLUDE)
             } ?: CAM_MODE_PREFER_NON_CAM)
+            .putString(KEY_PICK_AUDIO_LANGUAGE, rules.preferredAudioLanguage.takeIf { it in PICK_LANGUAGE_CODES } ?: "any")
+            .putString(KEY_PICK_SUBTITLE_LANGUAGE, rules.preferredSubtitleLanguage.takeIf { it in PICK_LANGUAGE_CODES } ?: "any")
             .apply()
     }
 
