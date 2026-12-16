@@ -37,7 +37,7 @@ import javax.crypto.Cipher
 import javax.crypto.spec.IvParameterSpec
 import javax.crypto.spec.SecretKeySpec
 
-/** Progress of the (single) in-app download. */
+/** Progress of the active in-app HLS download and its pending queue. */
 data class DownloadProgress(
     val title: String,
     val done: Int = 0,
@@ -47,7 +47,12 @@ data class DownloadProgress(
     val error: String? = null,
     val savedAs: String? = null,
     /** A URI the in-app player can open (content:// or file://). */
-    val playUri: String? = null
+    val playUri: String? = null,
+    val bytesDone: Long = 0L,
+    val totalBytes: Long = 0L,
+    val speedBytesPerSec: Long = 0L,
+    val paused: Boolean = false,
+    val queued: Int = 0
 ) {
     val percent: Int get() = if (total > 0) (done * 100 / total).coerceIn(0, 100) else 0
 }
@@ -88,7 +93,7 @@ fun enqueueFileDownload(context: Context, url: String, title: String, referer: S
 /**
  * Inspects and downloads HLS (.m3u8) streams.
  *  - [inspect] lists qualities with estimated size, the duration and subtitle tracks.
- *  - [start] downloads ONE quality into a single file. When the audio is a separate playlist
+ *  - [start] queues a quality for download into a single file. When the audio is a separate playlist
  *    (the usual reason for "no sound"), video and audio are downloaded separately and merged into an MP4.
  * Result goes to Movies/Cinema (.mp4 or .ts). Not supported: SAMPLE-AES / DRM streams.
  */
@@ -98,6 +103,12 @@ object HlsDownloader {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var job: Job? = null
+    private data class Request(val context: Context, val variant: HlsVariant, val title: String)
+    private val queue = ArrayDeque<Request>()
+    @Volatile private var paused = false
+    @Volatile private var activeKey: String? = null
+    @Volatile private var lastRequest: Request? = null
+    @Volatile private var cancelRequested = false
 
     private val client = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
@@ -117,6 +128,34 @@ object HlsDownloader {
     @Volatile var referer: String = "https://${Server2.HOST}/"
 
     val isRunning: Boolean get() = job?.isActive == true
+    val queuedCount: Int get() = synchronized(queue) { queue.size }
+
+    private fun requestKey(r: Request): String = "${r.title.trim().lowercase()}|${r.variant.videoUrl}|${r.variant.audioUrl.orEmpty()}"
+
+    /** Adds a quality to the serial queue; duplicate active/queued items are ignored. */
+    fun start(context: Context, variant: HlsVariant, title: String) {
+        val request = Request(context.applicationContext, variant, title)
+        synchronized(queue) {
+            val key = requestKey(request)
+            if (key == activeKey || queue.any { requestKey(it) == key }) return
+            if (isRunning) {
+                queue.addLast(request)
+                _state.value = _state.value?.copy(queued = queue.size)
+                return
+            }
+            launchRequest(request)
+        }
+    }
+
+    fun pause() { if (isRunning && !paused) { paused = true; _state.value = _state.value?.copy(paused = true) } }
+    fun resume() { if (isRunning && paused) { paused = false; _state.value = _state.value?.copy(paused = false) } }
+    fun retry() {
+        val r = lastRequest ?: return
+        synchronized(queue) {
+            if (isRunning) return
+            launchRequest(r)
+        }
+    }
 
     // ── Inspect ──────────────────────────────────────────────────────────────
 
@@ -192,10 +231,15 @@ object HlsDownloader {
 
     // ── Download ─────────────────────────────────────────────────────────────
 
-    fun start(context: Context, variant: HlsVariant, title: String) {
-        if (isRunning) return
+    private fun launchRequest(request: Request) {
+        val context = request.context
+        val variant = request.variant
+        val title = request.title
+        activeKey = requestKey(request)
+        lastRequest = request
+        paused = false
         val app = context.applicationContext
-        _state.value = DownloadProgress(title)
+        _state.value = DownloadProgress(title, queued = queuedCount)
         job = scope.launch {
             var sink: Sink? = null
             val temps = mutableListOf<File>()
@@ -205,15 +249,25 @@ object HlsDownloader {
                 if (videoPlan.segments.isEmpty()) error("empty playlist")
                 val total = videoPlan.segments.size + (audioPlan?.segments?.size ?: 0)
                 var done = 0
-                val tick = { done++; _state.value = DownloadProgress(title, done, total) }
-                _state.value = DownloadProgress(title, 0, total)
+                var bytesDone = 0L
+                val startedAt = System.nanoTime()
+                val totalBytes = (variant.estBytes.takeIf { it > 0 } ?: 0L)
+                val tick: (Int) -> Unit = { size ->
+                    done++
+                    bytesDone += size
+                    val elapsed = ((System.nanoTime() - startedAt) / 1_000_000_000.0).coerceAtLeast(0.25)
+                    _state.value = DownloadProgress(title, done, total, bytesDone = bytesDone,
+                        totalBytes = totalBytes, speedBytesPerSec = (bytesDone / elapsed).toLong(), paused = paused, queued = queuedCount)
+                }
+                _state.value = DownloadProgress(title, 0, total, totalBytes = totalBytes, queued = queuedCount)
 
                 if (audioPlan == null) {
                     val target = openSink(app, title, if (videoPlan.initUrl != null) "mp4" else "ts")
                     sink = target
                     downloadInto(videoPlan, target.out, tick)
                     target.finish()
-                    _state.value = DownloadProgress(title, total, total, finished = true, savedAs = target.label, playUri = target.playUri)
+                    _state.value = DownloadProgress(title, total, total, finished = true, savedAs = target.label, playUri = target.playUri,
+                        bytesDone = bytesDone, totalBytes = totalBytes, queued = queuedCount)
                 } else {
                     // Separate audio: download both, then merge into one MP4.
                     val vTmp = File(app.cacheDir, "cinema_video.tmp").also { temps += it }
@@ -222,7 +276,8 @@ object HlsDownloader {
                     FileOutputStream(vTmp).use { downloadInto(videoPlan, it, tick) }
                     FileOutputStream(aTmp).use { downloadInto(audioPlan, it, tick) }
 
-                    _state.value = DownloadProgress(title, total, total, merging = true)
+                    _state.value = DownloadProgress(title, total, total, merging = true, bytesDone = bytesDone,
+                        totalBytes = totalBytes, queued = queuedCount)
                     currentCoroutineContext().ensureActive()
                     mux(vTmp.absolutePath, aTmp.absolutePath, mTmp.absolutePath)
 
@@ -230,7 +285,8 @@ object HlsDownloader {
                     sink = target
                     mTmp.inputStream().use { it.copyTo(target.out) }
                     target.finish()
-                    _state.value = DownloadProgress(title, total, total, finished = true, savedAs = target.label, playUri = target.playUri)
+                    _state.value = DownloadProgress(title, total, total, finished = true, savedAs = target.label, playUri = target.playUri,
+                        bytesDone = bytesDone, totalBytes = totalBytes, queued = queuedCount)
                 }
             } catch (e: CancellationException) {
                 sink?.discard()
@@ -240,22 +296,49 @@ object HlsDownloader {
                 sink?.discard()
                 val msg = if (e.message == "encrypted") "این استریم رمزگذاری‌شده است و دانلود نمی‌شود."
                           else "دانلود ناموفق بود. لینک ممکن است منقضی شده باشد."
-                _state.value = DownloadProgress(title, error = msg)
+                _state.value = DownloadProgress(title, error = msg, queued = queuedCount)
             } finally {
                 temps.forEach { runCatching { it.delete() } }
+                synchronized(queue) {
+                    activeKey = null
+                    if (cancelRequested) {
+                        cancelRequested = false
+                        if (queue.isNotEmpty()) launchRequest(queue.removeFirst())
+                    } else if (queue.isNotEmpty()) {
+                        launchRequest(queue.removeFirst())
+                    } else if (_state.value?.finished == true || _state.value?.error != null) {
+                        _state.value = _state.value?.copy(queued = 0)
+                    }
+                }
             }
         }
     }
 
-    fun cancel() { job?.cancel(); job = null; _state.value = null }
+    fun cancel() {
+        paused = false
+        synchronized(queue) {
+            if (isRunning) {
+                cancelRequested = true
+                job?.cancel()
+                _state.value = null
+            } else if (queue.isNotEmpty()) {
+                activeKey = null
+                launchRequest(queue.removeFirst())
+            } else {
+                activeKey = null
+                _state.value = null
+            }
+        }
+    }
     fun clear() { if (!isRunning) _state.value = null }
 
-    private suspend fun downloadInto(plan: Plan, out: OutputStream, onSegment: () -> Unit) {
+    private suspend fun downloadInto(plan: Plan, out: OutputStream, onSegment: (Int) -> Unit) {
         plan.initUrl?.let { out.write(retry { fetch(it) }) }
         var key: ByteArray? = null
         var keyUrl: String? = null
         for (seg in plan.segments) {
             currentCoroutineContext().ensureActive()
+            while (paused) kotlinx.coroutines.delay(200)
             var data = retry { fetch(seg.url) }
             val kUrl = seg.keyUrl
             if (kUrl != null) {
@@ -263,7 +346,7 @@ object HlsDownloader {
                 data = decrypt(data, key!!, seg.iv)
             }
             out.write(data)
-            onSegment()
+            onSegment(data.size)
         }
     }
 
