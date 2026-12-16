@@ -63,6 +63,7 @@ class MainActivity : ComponentActivity() {
         com.cinema.data.WatchHistory.load(this)
         com.cinema.data.Favorites.load(this)
         com.cinema.data.NetworkMonitor.start(this)
+        com.cinema.data.HlsDownloader.restorePendingQueue(this)
         com.cinema.ui.theme.AppTheme.load(this)
         enableEdgeToEdge(
             statusBarStyle     = SystemBarStyle.dark(Color.TRANSPARENT),
