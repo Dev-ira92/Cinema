@@ -40,6 +40,12 @@ object TorrentStreamer {
 
     enum class Phase { Idle, Metadata, Buffering, Ready, Error }
 
+    data class TorrentSubtitle(
+        val localUri: String,
+        val label: String,
+        val language: String?
+    )
+
     data class State(
         val phase: Phase = Phase.Idle,
         val name: String = "",
@@ -47,7 +53,8 @@ object TorrentStreamer {
         val peers: Int = 0,
         val speedKb: Int = 0,
         val url: String? = null,
-        val error: String? = null
+        val error: String? = null,
+        val subtitles: List<TorrentSubtitle> = emptyList()
     )
 
     private val _state = MutableStateFlow(State())
@@ -58,6 +65,23 @@ object TorrentStreamer {
     private var session: SessionManager? = null
     private var server: StreamServer? = null
     private var saveDir: File? = null
+    @Volatile private var cachedSubtitleTitle: String = ""
+    @Volatile private var cachedSubtitleSeason: Int? = null
+    @Volatile private var cachedSubtitleEpisode: Int? = null
+    @Volatile private var cachedSubtitles: List<TorrentSubtitle> = emptyList()
+
+    private fun titleKey(value: String): String = value.lowercase().replace(Regex("[^\\p{L}\\p{N}]"), "")
+
+    /** Torrent subtitles remain available to the other video servers after leaving torrent playback. */
+    fun subtitlesFor(title: String, season: Int? = null, episode: Int? = null): List<TorrentSubtitle> {
+        if (cachedSubtitleTitle != titleKey(title)) return emptyList()
+        // A direct torrent playback URL has no season/episode path; in that case
+        // title matching is the strongest identity available. Server URLs with an
+        // explicit episode must match the cached episode exactly.
+        if (season != null && episode != null &&
+            (cachedSubtitleSeason != season || cachedSubtitleEpisode != episode)) return emptyList()
+        return cachedSubtitles
+    }
 
     val isBusy: Boolean get() = _state.value.phase != Phase.Idle
 
@@ -98,15 +122,44 @@ object TorrentStreamer {
                 val idx = if (episodeHit >= 0) episodeHit else best
                 if (idx < 0) throw IllegalStateException("no-video")
 
-                // ── start downloading only that file ──────────────────────────
+                // Pick subtitle files belonging to the selected movie/episode. Keep the
+                // list bounded: torrent packs can contain subtitles for every episode.
+                val videoPath = fs.filePath(idx).substringAfterLast('/').substringBeforeLast('.')
+                val subtitleExt = listOf(".srt", ".ass", ".ssa", ".vtt")
+                val subtitleIndices = mutableListOf<Int>()
+                for (i in 0 until fs.numFiles()) {
+                    if (i == idx) continue
+                    val path = fs.filePath(i)
+                    val lower = path.lowercase()
+                    if (subtitleExt.none { lower.endsWith(it) }) continue
+                    if (fs.fileSize(i) !in 1..(8L * 1024 * 1024)) continue
+                    val base = path.substringAfterLast('/').substringBeforeLast('.')
+                    val sameEpisode = base.equals(videoPath, ignoreCase = true) ||
+                        base.startsWith(videoPath + ".", ignoreCase = true) ||
+                        base.startsWith(videoPath + "_", ignoreCase = true) ||
+                        base.startsWith(videoPath + "-", ignoreCase = true)
+                    val episodeMatches = epRegex?.containsMatchIn(path) ?: false
+                    if (epRegex == null || sameEpisode || episodeMatches) subtitleIndices += i
+                }
+
+                // ── start downloading the video and matching subtitle files ────
                 sm.download(ti, dir)
                 var handle: TorrentHandle? = null
                 repeat(50) { if (handle == null) { handle = sm.find(ti); if (handle == null) delay(100) } }
                 val h = handle ?: throw IllegalStateException("no-handle")
-                for (i in 0 until fs.numFiles()) h.filePriority(i, if (i == idx) Priority.NORMAL else Priority.IGNORE)
+                for (i in 0 until fs.numFiles()) {
+                    h.filePriority(i, if (i == idx || i in subtitleIndices) Priority.NORMAL else Priority.IGNORE)
+                }
                 h.setFlags(TorrentFlags.SEQUENTIAL_DOWNLOAD)
 
                 val pieceLen = ti.pieceLength()
+                // Ask libtorrent for subtitle pieces immediately; their files are tiny,
+                // and waiting for them here guarantees they are ready when playback opens.
+                for (subIndex in subtitleIndices) {
+                    val subStart = (fs.fileOffset(subIndex) / pieceLen).toInt()
+                    val subEnd = ((fs.fileOffset(subIndex) + fs.fileSize(subIndex) - 1) / pieceLen).toInt()
+                    for (piece in subStart..subEnd) h.setPieceDeadline(piece, 100)
+                }
                 val fileOffset = fs.fileOffset(idx)
                 val fileSize = fs.fileSize(idx)
                 val file = File(dir, fs.filePath(idx))
@@ -139,7 +192,46 @@ object TorrentStreamer {
                     waited += 500
                     if (waited > 240_000) throw IllegalStateException("slow")
                 }
-                _state.value = State(Phase.Ready, name, 100, url = "http://127.0.0.1:${srv.port}/stream")
+                // Wait briefly for the selected subtitle payloads. If a subtitle has no
+                // seed availability, video playback must still proceed without it.
+                val subtitleFiles = mutableListOf<TorrentSubtitle>()
+                val persistentSubtitleDir = File(app.filesDir, "torrent_subtitles").also { it.mkdirs() }
+                val subtitleRanges = subtitleIndices.associateWith { subIndex ->
+                    val start = (fs.fileOffset(subIndex) / pieceLen).toInt()
+                    val end = ((fs.fileOffset(subIndex) + fs.fileSize(subIndex) - 1) / pieceLen).toInt()
+                    start..end
+                }
+                var subtitleWait = 0
+                while (isActive && subtitleWait < 45_000 && subtitleRanges.any { (_, range) -> !range.all { h.havePiece(it) } }) {
+                    delay(500)
+                    subtitleWait += 500
+                }
+                for (subIndex in subtitleIndices) {
+                    val subRange = subtitleRanges[subIndex] ?: continue
+                    if (!subRange.all { h.havePiece(it) }) continue
+                    val source = File(dir, fs.filePath(subIndex))
+                    if (!source.isFile || source.length() < 1L) continue
+                    val ext = source.extension.lowercase()
+                    val raw = runCatching { source.readText(Charsets.UTF_8) }.getOrNull() ?: continue
+                    val vtt = com.cinema.data.api.SubtitleConverter.toVtt(raw, ext) ?: continue
+                    val converted = File(persistentSubtitleDir, "${titleKey(title)}_${season ?: 0}_${episode ?: 0}_$subIndex.vtt")
+                    val written = runCatching { converted.writeText(vtt, Charsets.UTF_8); true }.getOrDefault(false)
+                    if (!written) continue
+                    val label = source.nameWithoutExtension
+                    val lang = Regex("(?i)(?:^|[._ -])(fa|per|eng|en|ara|ar|fre|fr|spa|es|deu|de|ita|it|rus|ru|tur|tr)(?:$|[._ -])")
+                        .find(label)?.groupValues?.get(1)?.lowercase()?.let {
+                            when (it) { "per" -> "fa"; "eng" -> "en"; "ara" -> "ar"; "fre" -> "fr"; "spa" -> "es"; "deu" -> "de"; else -> it }
+                        }
+                    subtitleFiles += TorrentSubtitle("file://${converted.absolutePath}", label, lang)
+                }
+                cachedSubtitleTitle = titleKey(title)
+                cachedSubtitleSeason = season
+                cachedSubtitleEpisode = episode
+                cachedSubtitles = subtitleFiles.toList()
+                _state.value = State(
+                    phase = Phase.Ready, name = name, bufferPercent = 100,
+                    url = "http://127.0.0.1:${srv.port}/stream", subtitles = subtitleFiles
+                )
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
