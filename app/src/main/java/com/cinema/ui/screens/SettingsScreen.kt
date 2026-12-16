@@ -532,7 +532,47 @@ private fun TrackersPage() {
                 AppPrefs.setPickRules(context, pickRules)
             }
         )
+        GlassSettingsDivider()
+        GlassSettingsRow(
+            icon = Icons.Rounded.Language,
+            title = "زبان صدای ترجیحی",
+            subtitle = "نسخه‌هایی که زبان صدایشان در عنوان مشخص است، اولویت می‌گیرند؛ موارد نامشخص حذف نمی‌شوند",
+            value = pickLanguageLabel(pickRules.preferredAudioLanguage),
+            onClick = {
+                val values = listOf("any", "fa", "en", "ar", "tr", "ja", "fr", "de", "ru", "es", "hi")
+                val next = values[(values.indexOf(pickRules.preferredAudioLanguage).coerceAtLeast(0) + 1) % values.size]
+                pickRules = pickRules.copy(preferredAudioLanguage = next)
+                AppPrefs.setPickRules(context, pickRules)
+            }
+        )
+        GlassSettingsDivider()
+        GlassSettingsRow(
+            icon = Icons.Rounded.Subtitles,
+            title = "زبان زیرنویس ترجیحی",
+            subtitle = "نسخه‌هایی با برچسب زبان زیرنویس ترجیحی بالاتر می‌آیند؛ نبود برچسب باعث حذف نمی‌شود",
+            value = pickLanguageLabel(pickRules.preferredSubtitleLanguage),
+            onClick = {
+                val values = listOf("any", "fa", "en", "ar", "tr", "ja", "fr", "de", "ru", "es", "hi")
+                val next = values[(values.indexOf(pickRules.preferredSubtitleLanguage).coerceAtLeast(0) + 1) % values.size]
+                pickRules = pickRules.copy(preferredSubtitleLanguage = next)
+                AppPrefs.setPickRules(context, pickRules)
+            }
+        )
     }
+}
+
+private fun pickLanguageLabel(code: String): String = when (code) {
+    "fa" -> "فارسی"
+    "en" -> "English"
+    "ar" -> "عربی"
+    "tr" -> "ترکی"
+    "ja" -> "ژاپنی"
+    "fr" -> "فرانسوی"
+    "de" -> "آلمانی"
+    "ru" -> "روسی"
+    "es" -> "اسپانیایی"
+    "hi" -> "هندی"
+    else -> "بدون ترجیح"
 }
 
 // ── Playback ──────────────────────────────────────────────────────────────────
