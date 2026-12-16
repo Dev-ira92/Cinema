@@ -391,7 +391,8 @@ private fun TorrentTab(
                 AppPrefs.unit3dUrl(ctx), AppPrefs.unit3dToken(ctx),
                 AppPrefs.enabledTorrentProviders(ctx), AppPrefs.torrentProviderOrder(ctx),
                 AppPrefs.jackettUrl(ctx), AppPrefs.jackettApiKey(ctx),
-                AppPrefs.prowlarrUrl(ctx), AppPrefs.prowlarrApiKey(ctx)
+                AppPrefs.prowlarrUrl(ctx), AppPrefs.prowlarrApiKey(ctx),
+                AppPrefs.pickRules(ctx)
             )
         } finally {
             busy = false

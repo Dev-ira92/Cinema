@@ -461,6 +461,71 @@ private fun TrackersPage() {
             if (index < providerOrder.lastIndex) GlassSettingsDivider()
         }
     }
+
+    var pickRules by remember { mutableStateOf(AppPrefs.pickRules(context)) }
+    GlassSettingsGroup("قوانین انتخاب هوشمند (Pick Rules)") {
+        Text("قوانین زیر روی امتیازدهی و فیلتر نتایج تورنت اعمال می‌شوند و پس از خروج از برنامه باقی می‌مانند.",
+            color = CinemaHint, style = MaterialTheme.typography.bodySmall,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp))
+        GlassSettingsRow(
+            icon = Icons.Rounded.Tune, title = "کیفیت ترجیحی", subtitle = "کیفیت انتخاب‌شده امتیاز بیشتری می‌گیرد",
+            value = pickRules.preferredResolution, onClick = {
+                val values = listOf("2160p", "1080p", "720p")
+                val next = values[(values.indexOf(pickRules.preferredResolution) + 1).mod(values.size)]
+                pickRules = pickRules.copy(preferredResolution = next); AppPrefs.setPickRules(context, pickRules)
+            }
+        )
+        GlassSettingsDivider()
+        GlassSettingsRow(
+            icon = Icons.Rounded.Storage, title = "حداقل تعداد سید", subtitle = "کمتر از این مقدار امتیاز کمتری می‌گیرد",
+            value = if (pickRules.minimumSeeds == 0) "بدون محدودیت" else pickRules.minimumSeeds.toString(), onClick = {
+                val values = listOf(0, 1, 5, 10, 20, 50)
+                val next = values[(values.indexOf(pickRules.minimumSeeds) + 1).mod(values.size)]
+                pickRules = pickRules.copy(minimumSeeds = next); AppPrefs.setPickRules(context, pickRules)
+            }
+        )
+        GlassSettingsDivider()
+        GlassSettingsRow(
+            icon = Icons.Rounded.Storage, title = "حداکثر حجم فایل", subtitle = "فایل‌های بزرگ‌تر از این مقدار حذف می‌شوند",
+            value = if (pickRules.maximumSizeGb == 0) "بدون محدودیت" else "${pickRules.maximumSizeGb} GB", onClick = {
+                val values = listOf(0, 2, 5, 10, 20, 50, 100)
+                val next = values[(values.indexOf(pickRules.maximumSizeGb) + 1).mod(values.size)]
+                pickRules = pickRules.copy(maximumSizeGb = next); AppPrefs.setPickRules(context, pickRules)
+            }
+        )
+        GlassSettingsDivider()
+        GlassSettingsRow(
+            icon = Icons.Rounded.Star, title = "ترجیح نسخه‌های HDR", subtitle = "به HDR و Dolby Vision امتیاز بیشتر بده",
+            trailing = { GlassSwitch(pickRules.preferHdr, { checked ->
+                pickRules = pickRules.copy(preferHdr = checked); AppPrefs.setPickRules(context, pickRules)
+            }) }
+        )
+        GlassSettingsDivider()
+        GlassSettingsRow(
+            icon = Icons.Rounded.Tune,
+            title = "نحوه نمایش نسخه‌های پرده‌ای",
+            subtitle = when (pickRules.camReleaseMode) {
+                AppPrefs.CAM_MODE_SHOW_ALL -> "همه نسخه‌ها با امتیازدهی عادی نمایش داده شوند"
+                AppPrefs.CAM_MODE_EXCLUDE -> "CAM، TS و نسخه‌های مشابه از نتایج حذف شوند"
+                else -> "نسخه‌های غیرپرده‌ای بالاتر؛ نسخه‌های پرده‌ای همچنان قابل مشاهده‌اند"
+            },
+            value = when (pickRules.camReleaseMode) {
+                AppPrefs.CAM_MODE_SHOW_ALL -> "نمایش همه نسخه‌ها"
+                AppPrefs.CAM_MODE_EXCLUDE -> "حذف نسخه‌های پرده‌ای"
+                else -> "اولویت غیرپرده‌ای"
+            },
+            onClick = {
+                val modes = listOf(
+                    AppPrefs.CAM_MODE_PREFER_NON_CAM,
+                    AppPrefs.CAM_MODE_SHOW_ALL,
+                    AppPrefs.CAM_MODE_EXCLUDE
+                )
+                val next = modes[(modes.indexOf(pickRules.camReleaseMode).coerceAtLeast(0) + 1) % modes.size]
+                pickRules = pickRules.copy(camReleaseMode = next)
+                AppPrefs.setPickRules(context, pickRules)
+            }
+        )
+    }
 }
 
 // ── Playback ──────────────────────────────────────────────────────────────────
