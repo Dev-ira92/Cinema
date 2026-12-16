@@ -103,11 +103,11 @@ object HlsDownloader {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var job: Job? = null
-    private data class Request(val context: Context, val variant: HlsVariant, val title: String)
-    private val queue = ArrayDeque<Request>()
+    private data class QueuedDownload(val context: Context, val variant: HlsVariant, val title: String)
+    private val queue = ArrayDeque<QueuedDownload>()
     @Volatile private var paused = false
     @Volatile private var activeKey: String? = null
-    @Volatile private var lastRequest: Request? = null
+    @Volatile private var lastRequest: QueuedDownload? = null
     @Volatile private var cancelRequested = false
 
     private val client = OkHttpClient.Builder()
@@ -130,11 +130,11 @@ object HlsDownloader {
     val isRunning: Boolean get() = job?.isActive == true
     val queuedCount: Int get() = synchronized(queue) { queue.size }
 
-    private fun requestKey(r: Request): String = "${r.title.trim().lowercase()}|${r.variant.videoUrl}|${r.variant.audioUrl.orEmpty()}"
+    private fun requestKey(r: QueuedDownload): String = "${r.title.trim().lowercase()}|${r.variant.videoUrl}|${r.variant.audioUrl.orEmpty()}"
 
     /** Adds a quality to the serial queue; duplicate active/queued items are ignored. */
     fun start(context: Context, variant: HlsVariant, title: String) {
-        val request = Request(context.applicationContext, variant, title)
+        val request = QueuedDownload(context.applicationContext, variant, title)
         synchronized(queue) {
             val key = requestKey(request)
             if (key == activeKey || queue.any { requestKey(it) == key }) return
@@ -231,7 +231,7 @@ object HlsDownloader {
 
     // ── Download ─────────────────────────────────────────────────────────────
 
-    private fun launchRequest(request: Request) {
+    private fun launchRequest(request: QueuedDownload) {
         val context = request.context
         val variant = request.variant
         val title = request.title
