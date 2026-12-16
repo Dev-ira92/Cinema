@@ -11,6 +11,8 @@ import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
+import org.json.JSONArray
+import org.json.JSONObject
 import com.cinema.data.api.Server2
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -105,6 +107,10 @@ object HlsDownloader {
     private var job: Job? = null
     private data class QueuedDownload(val context: Context, val variant: HlsVariant, val title: String)
     private val queue = ArrayDeque<QueuedDownload>()
+    @Volatile private var activeRequest: QueuedDownload? = null
+    @Volatile private var queueRestoreAttempted = false
+    private const val QUEUE_PREFS = "cinema_hls_download_queue"
+    private const val QUEUE_KEY = "pending_items"
     private val _queueTitles = MutableStateFlow<List<String>>(emptyList())
     /** Titles waiting behind the active HLS download, in execution order. */
     val queueTitles: StateFlow<List<String>> = _queueTitles.asStateFlow()
@@ -113,6 +119,57 @@ object HlsDownloader {
         val titles = queue.map { it.title }
         _queueTitles.value = titles
         _state.value = _state.value?.copy(queued = titles.size)
+    }
+
+    /** Persists the active item first, followed by waiting items, so a process restart can resume the queue. */
+    private fun persistQueueLocked(context: Context? = activeRequest?.context ?: queue.firstOrNull()?.context) {
+        val app = context?.applicationContext ?: return
+        val items = JSONArray()
+        val pending = buildList {
+            if (!cancelRequested) activeRequest?.let { add(it) }
+            addAll(queue)
+        }
+        pending.forEach { item ->
+            items.put(JSONObject().apply {
+                put("title", item.title)
+                put("label", item.variant.label)
+                put("bandwidth", item.variant.bandwidth)
+                put("videoUrl", item.variant.videoUrl)
+                put("audioUrl", item.variant.audioUrl ?: JSONObject.NULL)
+                put("estBytes", item.variant.estBytes)
+            })
+        }
+        app.getSharedPreferences(QUEUE_PREFS, Context.MODE_PRIVATE)
+            .edit().putString(QUEUE_KEY, items.toString()).apply()
+    }
+
+    /** Restores unfinished HLS items once per process. The active item restarts from the beginning. */
+    fun restorePendingQueue(context: Context) {
+        synchronized(queue) {
+            if (queueRestoreAttempted) return
+            queueRestoreAttempted = true
+            val raw = context.applicationContext.getSharedPreferences(QUEUE_PREFS, Context.MODE_PRIVATE)
+                .getString(QUEUE_KEY, null) ?: return
+            val items = runCatching { JSONArray(raw) }.getOrNull() ?: return
+            for (i in 0 until items.length()) {
+                val item = runCatching { items.getJSONObject(i) }.getOrNull() ?: continue
+                val videoUrl = item.optString("videoUrl").takeIf { it.isNotBlank() } ?: continue
+                val audioUrl = item.optString("audioUrl").takeIf { it.isNotBlank() && it != "null" }
+                val variant = HlsVariant(
+                    item.optString("label", "اصلی"), item.optLong("bandwidth"),
+                    videoUrl, audioUrl, item.optLong("estBytes")
+                )
+                queue.addLast(QueuedDownload(context.applicationContext, variant, item.optString("title", "video")))
+            }
+            if (queue.isNotEmpty()) {
+                val first = queue.removeFirst()
+                publishQueue()
+                launchRequest(first)
+            } else {
+                persistQueueLocked(context)
+                publishQueue()
+            }
+        }
     }
     @Volatile private var paused = false
     @Volatile private var activeKey: String? = null
@@ -150,6 +207,7 @@ object HlsDownloader {
             if (isRunning) {
                 queue.addLast(request)
                 publishQueue()
+                persistQueueLocked(request.context)
                 return
             }
             launchRequest(request)
@@ -162,6 +220,7 @@ object HlsDownloader {
             if (index in queue.indices) {
                 queue.removeAt(index)
                 publishQueue()
+                persistQueueLocked()
             }
         }
     }
@@ -171,6 +230,7 @@ object HlsDownloader {
         synchronized(queue) {
             queue.clear()
             publishQueue()
+            persistQueueLocked()
         }
     }
 
@@ -263,7 +323,9 @@ object HlsDownloader {
         val variant = request.variant
         val title = request.title
         activeKey = requestKey(request)
+        activeRequest = request
         lastRequest = request
+        persistQueueLocked(request.context)
         paused = false
         val app = context.applicationContext
         _state.value = DownloadProgress(title, queued = queuedCount)
@@ -328,6 +390,7 @@ object HlsDownloader {
                 temps.forEach { runCatching { it.delete() } }
                 synchronized(queue) {
                     activeKey = null
+                    activeRequest = null
                     if (cancelRequested) {
                         cancelRequested = false
                         if (queue.isNotEmpty()) launchRequest(queue.removeFirst())
@@ -337,6 +400,7 @@ object HlsDownloader {
                         _state.value = _state.value?.copy(queued = 0)
                     }
                     publishQueue()
+                    persistQueueLocked(context)
                 }
             }
         }
@@ -347,15 +411,19 @@ object HlsDownloader {
         synchronized(queue) {
             if (isRunning) {
                 cancelRequested = true
+                persistQueueLocked()
                 job?.cancel()
                 _state.value = null
             } else if (queue.isNotEmpty()) {
                 activeKey = null
                 launchRequest(queue.removeFirst())
                 publishQueue()
+                persistQueueLocked()
             } else {
                 activeKey = null
+                activeRequest = null
                 _state.value = null
+                persistQueueLocked()
             }
         }
     }
