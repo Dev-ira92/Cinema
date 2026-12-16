@@ -657,7 +657,13 @@ object TorrentApi {
         if (option.seeds == 0) warnings += "بدون سید"
         score += when (codec) { "AV1" -> 5; "HEVC" -> 4; "H.264" -> 2; else -> 0 }
         if (hdr.isNotBlank()) score += if (rules.preferHdr) 10 else 2
-        if (resolution == rules.preferredResolution) score += 15
+        // A preferred resolution changes ranking, never removes other quality levels.
+        when (rules.preferredResolution) {
+            "2160p" -> score += if (resolution == "2160p") 22 else if (resolution == "1080p") -6 else -10
+            "1080p" -> score += if (resolution == "1080p") 22 else if (resolution == "2160p") -2 else -8
+            "720p" -> score += if (resolution == "720p") 22 else if (resolution == "1080p") -3 else -7
+            else -> Unit // auto: keep the base quality/availability ranking.
+        }
         if (rules.minimumSeeds > 0 && option.seeds < rules.minimumSeeds) {
             score -= 12
             warnings += "سید کمتر از حداقل انتخاب‌شده"
