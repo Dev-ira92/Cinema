@@ -60,6 +60,8 @@ object AppPrefs {
     private const val KEY_FAV_GENRES       = "profile_fav_genres"
     private const val KEY_FAV_ACTOR_ID     = "profile_fav_actor_id"
     private const val KEY_FAV_ACTOR_NAME   = "profile_fav_actor_name"
+    private const val KEY_UNIT3D_URL       = "unit3d_tracker_url"
+    private const val KEY_UNIT3D_TOKEN     = "unit3d_api_token"
 
     private fun prefs(context: Context) =
         context.applicationContext.getSharedPreferences(FILE, Context.MODE_PRIVATE)
@@ -211,6 +213,20 @@ object AppPrefs {
             .putString(KEY_FAV_GENRES, genres.joinToString(","))
             .putInt(KEY_FAV_ACTOR_ID, actorId)
             .putString(KEY_FAV_ACTOR_NAME, actorName)
+            .apply()
+    }
+
+    // ── UNIT3D private tracker ────────────────────────────────────────────
+    fun unit3dUrl(context: Context): String =
+        prefs(context).getString(KEY_UNIT3D_URL, "") ?: ""
+
+    fun unit3dToken(context: Context): String =
+        prefs(context).getString(KEY_UNIT3D_TOKEN, "") ?: ""
+
+    fun setUnit3dCredentials(context: Context, url: String, token: String) {
+        prefs(context).edit()
+            .putString(KEY_UNIT3D_URL, url.trim().trimEnd('/'))
+            .putString(KEY_UNIT3D_TOKEN, token.trim())
             .apply()
     }
 
