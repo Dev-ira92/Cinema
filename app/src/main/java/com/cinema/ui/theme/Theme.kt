@@ -5,6 +5,12 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.remember
+import androidx.compose.ui.platform.LocalView
+import androidx.core.view.WindowCompat
+import android.app.Activity
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.graphics.Color
@@ -14,22 +20,18 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-private val CinemaDarkColors = darkColorScheme(
-    primary = CinemaPrimary,
-    onPrimary = CinemaOnPrimary,
-    secondary = CinemaSecondary,
-    onSecondary = Color(0xFF00252A),
-    tertiary = CinemaGold,
-    background = CinemaBackground,
-    onBackground = CinemaOnBackground,
-    surface = CinemaSurface,
-    onSurface = CinemaOnSurface,
-    surfaceVariant = CinemaCard,
-    onSurfaceVariant = CinemaMuted,
-    error = CinemaRed,
-    outline = CinemaBorder,
-    scrim = Color(0xB3000000)
-)
+private fun schemeFor(p: Palette) =
+    if (p.isLight) lightColorScheme(
+        primary = p.primary, onPrimary = p.onPrimary, secondary = p.secondary, onSecondary = Color.White,
+        tertiary = p.gold, background = p.background, onBackground = p.text,
+        surface = p.surface, onSurface = p.text, surfaceVariant = p.card, onSurfaceVariant = p.muted,
+        error = p.red, outline = p.border, scrim = Color(0x66000000)
+    ) else darkColorScheme(
+        primary = p.primary, onPrimary = p.onPrimary, secondary = p.secondary, onSecondary = Color(0xFF00252A),
+        tertiary = p.gold, background = p.background, onBackground = p.text,
+        surface = p.surface, onSurface = p.text, surfaceVariant = p.card, onSurfaceVariant = p.muted,
+        error = p.red, outline = p.border, scrim = Color(0xB3000000)
+    )
 
 private val base = Typography()
 
@@ -66,12 +68,28 @@ private val CinemaMaterialShapes = Shapes(
     extraLarge = RoundedCornerShape(28.dp)
 )
 
-/** The UI is Persian-first, so the whole composition tree is RTL (the player forces LTR locally). */
+/** Persian/Arabic UI is RTL, other app languages LTR (the player forces LTR locally). */
 @Composable
 fun CinemaTheme(content: @Composable () -> Unit) {
-    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+    val palette = AppTheme.palette
+    val scheme = remember(palette.id) { schemeFor(palette) }
+
+    // Dark icons in the status/navigation bar on a light theme, light icons on a dark one.
+    val view = LocalView.current
+    if (!view.isInEditMode) {
+        SideEffect {
+            (view.context as? Activity)?.window?.let { w ->
+                WindowCompat.getInsetsController(w, view).apply {
+                    isAppearanceLightStatusBars = palette.isLight
+                    isAppearanceLightNavigationBars = palette.isLight
+                }
+            }
+        }
+    }
+
+    CompositionLocalProvider(LocalLayoutDirection provides (if (com.cinema.data.I18n.isRtl) LayoutDirection.Rtl else LayoutDirection.Ltr)) {
         MaterialTheme(
-            colorScheme = CinemaDarkColors,
+            colorScheme = scheme,
             typography = CinemaTypography,
             shapes = CinemaMaterialShapes,
             content = content

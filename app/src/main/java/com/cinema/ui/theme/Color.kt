@@ -2,37 +2,38 @@ package com.cinema.ui.theme
 
 import androidx.compose.ui.graphics.Color
 
-// "Midnight Glass" palette: cinematic black + electric violet + cyan, soft gold for ratings.
+// Every colour comes from the selected theme (see AppTheme / Palette). They are plain properties, so
+// all existing usages keep working and recompose when the theme changes.
 
-// Backgrounds (Midnight Black / Deep Charcoal)
-val CinemaBackground = Color(0xFF07080D)
-val CinemaBackgroundAlt = Color(0xFF0C0E17)
-val CinemaSurface = Color(0xFF11131D)
-val CinemaCard = Color(0xFF171A27)
-val CinemaElevated = Color(0xFF1F2332)
+// Backgrounds
+val CinemaBackground: Color get() = AppTheme.palette.background
+val CinemaBackgroundAlt: Color get() = AppTheme.palette.backgroundAlt
+val CinemaSurface: Color get() = AppTheme.palette.surface
+val CinemaCard: Color get() = AppTheme.palette.card
+val CinemaElevated: Color get() = AppTheme.palette.elevated
 
 // Brand
-val CinemaPrimary = Color(0xFF7B61FF)
-val CinemaPrimaryLight = Color(0xFFA796FF)
-val CinemaPrimaryDeep = Color(0xFF5A3FE0)
-val CinemaSecondary = Color(0xFF38D9E8)
-val CinemaGold = Color(0xFFF6C768)
+val CinemaPrimary: Color get() = AppTheme.palette.primary
+val CinemaPrimaryLight: Color get() = AppTheme.palette.primaryLight
+val CinemaPrimaryDeep: Color get() = AppTheme.palette.primaryDeep
+val CinemaSecondary: Color get() = AppTheme.palette.secondary
+val CinemaGold: Color get() = AppTheme.palette.gold
 
 // Text
-val CinemaText = Color(0xFFF3F4FA)
-val CinemaMuted = Color(0xFFB4B9CE)
-val CinemaHint = Color(0xFF8189A6)
+val CinemaText: Color get() = AppTheme.palette.text
+val CinemaMuted: Color get() = AppTheme.palette.muted
+val CinemaHint: Color get() = AppTheme.palette.hint
 
 // Status
-val CinemaGreen = Color(0xFF3DD68C)
-val CinemaRed = Color(0xFFFF5A5F)
-val CinemaWarning = Color(0xFFFFA94D)
+val CinemaGreen: Color get() = AppTheme.palette.green
+val CinemaRed: Color get() = AppTheme.palette.red
+val CinemaWarning: Color get() = AppTheme.palette.warning
 
 // Borders / overlays
-val CinemaBorder = Color(0x26FFFFFF)
-val CinemaOverlay = Color(0xCC07080D)
+val CinemaBorder: Color get() = AppTheme.palette.border
+val CinemaOverlay: Color get() = AppTheme.palette.overlay
 
 // Content colors
-val CinemaOnPrimary = Color(0xFFFFFFFF)
-val CinemaOnBackground = CinemaText
-val CinemaOnSurface = CinemaText
+val CinemaOnPrimary: Color get() = AppTheme.palette.onPrimary
+val CinemaOnBackground: Color get() = AppTheme.palette.text
+val CinemaOnSurface: Color get() = AppTheme.palette.text
