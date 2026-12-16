@@ -480,9 +480,19 @@ private fun TorrentTab(
                                     maxLines = 2, overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
-                                    "${opt.quality}  ·  ${opt.size}  ·  ${opt.seeds} سید  ·  ${opt.source}",
+                                    "${opt.resolution}  ·  ${opt.codec}" +
+                                        (if (opt.hdr.isNotBlank()) "  ·  ${opt.hdr}" else "") +
+                                        "  ·  ${opt.size}  ·  ${opt.seeds} سید  ·  ${opt.source}",
                                     color = CinemaHint, style = MaterialTheme.typography.bodySmall,
                                     maxLines = 2, overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    "امتیاز انتخاب هوشمند: ${opt.score}/100" +
+                                        (if (opt.warnings.isNotEmpty()) "  ·  ${opt.warnings.joinToString("، ")}" else ""),
+                                    color = if (opt.warnings.isEmpty()) CinemaPrimaryLight else CinemaHint,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    maxLines = 2, overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.padding(top = 2.dp)
                                 )
                             }
                             GlassIconButton(Icons.Rounded.PlayArrow, "پخش تورنت", { play(opt.magnet) },
