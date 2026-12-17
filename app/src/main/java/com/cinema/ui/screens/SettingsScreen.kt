@@ -465,8 +465,10 @@ private fun TrackersPage() {
     var pickRules by remember { mutableStateOf(AppPrefs.pickRules(context)) }
     var showPreferredGroupsDialog by remember { mutableStateOf(false) }
     var showBlockedGroupsDialog by remember { mutableStateOf(false) }
+    var showBlockedKeywordsDialog by remember { mutableStateOf(false) }
     var preferredGroupsDraft by remember { mutableStateOf(pickRules.preferredReleaseGroups) }
     var blockedGroupsDraft by remember { mutableStateOf(pickRules.blockedReleaseGroups) }
+    var blockedKeywordsDraft by remember { mutableStateOf(pickRules.blockedKeywords) }
     GlassSettingsGroup("قوانین انتخاب هوشمند (Pick Rules)") {
         Text("قوانین زیر روی امتیازدهی و فیلتر نتایج تورنت اعمال می‌شوند و پس از خروج از برنامه باقی می‌مانند.",
             color = CinemaHint, style = MaterialTheme.typography.bodySmall,
@@ -533,6 +535,14 @@ private fun TrackersPage() {
             subtitle = "نسخه‌های گروه‌های واردشده از نتایج حذف می‌شوند؛ گروه نامشخص حذف نمی‌شود",
             value = pickRules.blockedReleaseGroups.ifBlank { "هیچ‌کدام" },
             onClick = { blockedGroupsDraft = pickRules.blockedReleaseGroups; showBlockedGroupsDialog = true }
+        )
+        GlassSettingsDivider()
+        GlassSettingsRow(
+            icon = Icons.Rounded.Delete,
+            title = "کلمات و عبارات نامطلوب",
+            subtitle = "هر عبارت را با ویرگول جدا کن؛ نتیجه‌هایی که عنوانشان شامل این عبارت‌ها باشد حذف می‌شوند",
+            value = pickRules.blockedKeywords.ifBlank { "بدون محدودیت" },
+            onClick = { blockedKeywordsDraft = pickRules.blockedKeywords; showBlockedKeywordsDialog = true }
         )
         GlassSettingsDivider()
         GlassSettingsRow(
@@ -659,6 +669,28 @@ private fun TrackersPage() {
                 modifier = Modifier.fillMaxWidth(),
                 label = { androidx.compose.material3.Text("گروه‌هایی که نمی‌خواهی") },
                 placeholder = { androidx.compose.material3.Text("GROUP1, GROUP2, GROUP3") },
+                minLines = 2
+            )
+        }
+    }
+    if (showBlockedKeywordsDialog) {
+        GlassDialog(
+            onDismiss = { showBlockedKeywordsDialog = false },
+            title = "کلمات و عبارات نامطلوب",
+            dismissLabel = "انصراف",
+            confirmLabel = "ذخیره",
+            onConfirm = {
+                pickRules = pickRules.copy(blockedKeywords = blockedKeywordsDraft.trim())
+                AppPrefs.setPickRules(context, pickRules)
+                showBlockedKeywordsDialog = false
+            }
+        ) {
+            OutlinedTextField(
+                value = blockedKeywordsDraft,
+                onValueChange = { blockedKeywordsDraft = it.take(500) },
+                modifier = Modifier.fillMaxWidth(),
+                label = { androidx.compose.material3.Text("عبارت‌های مسدود") },
+                placeholder = { androidx.compose.material3.Text("CAM, SAMPLE, LOW QUALITY") },
                 minLines = 2
             )
         }
