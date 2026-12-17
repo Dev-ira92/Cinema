@@ -396,6 +396,7 @@ private fun PlayerContent(
     var preferredSubtitleLanguage by remember { mutableStateOf(AppPrefs.subtitleLang(context)) }
     // Offset applies to the app-rendered live-translation track; positive values delay it.
     var liveSubtitleDelayMs by remember { mutableIntStateOf(0) }
+    var externalSubtitleDelayMs by remember { mutableIntStateOf(AppPrefs.subtitleDelayMs(context)) }
     var repeatOn        by remember { mutableStateOf(false) }
     var showGoTo        by remember { mutableStateOf(false) }
     var resizeIdx       by remember { mutableIntStateOf(0) }   // 0 fit, 1 fill, 2 zoom
@@ -1340,6 +1341,31 @@ private fun PlayerContent(
                                     )
                                 }
                             }
+                            Text(
+                                "تأخیر زیرنویس فایل خارجی: ${if (externalSubtitleDelayMs > 0) "+" else ""}${externalSubtitleDelayMs} ms",
+                                color = CinemaMuted,
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                listOf(-5000, -2000, -500, 0, 500, 2000, 5000).forEach { offset ->
+                                    GlassChip(
+                                        when (offset) {
+                                            -5000 -> "-5s"; -2000 -> "-2s"; -500 -> "-0.5s"
+                                            0 -> "صفر"; 500 -> "+0.5s"; 2000 -> "+2s"; else -> "+5s"
+                                        },
+                                        externalSubtitleDelayMs == offset,
+                                        {
+                                            externalSubtitleDelayMs = offset
+                                            AppPrefs.setSubtitleDelayMs(context, offset)
+                                        }
+                                    )
+                                }
+                            }
+                            Text(
+                                "این تنظیم برای فایل‌های SRT/VTT/ASS خارجی و زیرنویس‌های همراه تورنت در بارگذاری بعدی اعمال می‌شود.",
+                                color = CinemaMuted,
+                                style = MaterialTheme.typography.labelSmall
+                            )
                             liveTranslation?.let { lt ->
                                 val pct by lt.progress.collectAsState()
                                 GlassOptionRow(
