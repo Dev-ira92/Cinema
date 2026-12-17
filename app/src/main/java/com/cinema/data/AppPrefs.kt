@@ -323,6 +323,8 @@ object AppPrefs {
         TorrentProvider("subsplease", "SubsPlease"),
         TorrentProvider("bitsearch", "BitSearch"),
         TorrentProvider("eztv", "EZTV"),
+        TorrentProvider("torrentfunk", "TorrentFunk"),
+        TorrentProvider("limetorrents", "LimeTorrents"),
         TorrentProvider("unit3d", "UNIT3D"),
         TorrentProvider("jackett", "Jackett"),
         TorrentProvider("prowlarr", "Prowlarr")
