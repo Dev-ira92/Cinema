@@ -1927,11 +1927,33 @@ private fun CompatWebPlayer(
     var customCallback by remember { mutableStateOf<WebChromeClient.CustomViewCallback?>(null) }
     var foundStream by remember { mutableStateOf<String?>(null) }
     val web = remember { mutableStateOf<WebView?>(null) }
+    val context = LocalContext.current
+    val activity = remember(context) { context.findActivity() }
+
+    // The provider's own fullscreen view must take over the Activity window, not just
+    // occupy the WebView's Compose bounds. Restore the previous orientation on exit.
+    DisposableEffect(customView, activity) {
+        val act = activity
+        if (customView == null || act == null) return@DisposableEffect onDispose { }
+        val previousOrientation = act.requestedOrientation
+        act.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        WindowCompat.getInsetsController(act.window, act.window.decorView).apply {
+            systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            hide(WindowInsetsCompat.Type.systemBars())
+        }
+        onDispose {
+            act.requestedOrientation = previousOrientation
+            WindowCompat.getInsetsController(act.window, act.window.decorView)
+                .show(WindowInsetsCompat.Type.systemBars())
+        }
+    }
 
     BackHandler {
         if (customView != null) {
-            customCallback?.onCustomViewHidden()
+            val callback = customCallback
+            customCallback = null
             customView = null
+            callback?.onCustomViewHidden()
         } else onBack()
     }
     DisposableEffect(Unit) {
@@ -1954,6 +1976,10 @@ private fun CompatWebPlayer(
                         setSupportMultipleWindows(false)
                         setSupportZoom(false)
                         builtInZoomControls = false
+                        // Ask responsive embed pages to lay out against the real device viewport.
+                        useWideViewPort = true
+                        loadWithOverviewMode = true
+                        textZoom = 100
                         userAgentString = WebSettings.getDefaultUserAgent(ctx)
                             .replace("; wv", "").replace(" Version/4.0", "")
                     }
@@ -1964,6 +1990,9 @@ private fun CompatWebPlayer(
                         setAcceptThirdPartyCookies(wv, true)
                     }
                     wv.setBackgroundColor(android.graphics.Color.BLACK)
+                    wv.isVerticalScrollBarEnabled = false
+                    wv.isHorizontalScrollBarEnabled = false
+                    wv.overScrollMode = View.OVER_SCROLL_NEVER
                     if (interactive) {
                         val progressBridge = object {
                             @JavascriptInterface
@@ -1986,12 +2015,26 @@ private fun CompatWebPlayer(
                     }
                     wv.webChromeClient = object : WebChromeClient() {
                         override fun onShowCustomView(view: View?, callback: CustomViewCallback?) {
+                            if (view == null) {
+                                callback?.onCustomViewHidden()
+                                return
+                            }
+                            // Some providers send duplicate fullscreen callbacks; close the old one safely.
+                            if (customView != null) {
+                                customCallback?.onCustomViewHidden()
+                            }
+                            view.layoutParams = android.view.ViewGroup.LayoutParams(
+                                android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                                android.view.ViewGroup.LayoutParams.MATCH_PARENT
+                            )
                             customView = view
                             customCallback = callback
                         }
                         override fun onHideCustomView() {
+                            val callback = customCallback
                             customView = null
                             customCallback = null
+                            callback?.onCustomViewHidden()
                         }
                     }
                     wv.webViewClient = object : WebViewClient() {
@@ -2043,7 +2086,7 @@ private fun CompatWebPlayer(
                             Uri.parse(url).buildUpon().appendQueryParameter("startAt", (resumeMs / 1000L).toString()).build().toString()
                         } else url
                         val iframeUrl = embedUrl.replace("&", "&amp;").replace("\"", "&quot;")
-                        val html = """<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1"><style>html,body{margin:0;width:100%;height:100%;background:#000;overflow:hidden}iframe{border:0;width:100%;height:100%;}</style></head><body><iframe id="vidsrc-player" src="$iframeUrl" allow="autoplay; fullscreen; picture-in-picture; encrypted-media" allowfullscreen referrerpolicy="origin"></iframe><script>(function(){var f=document.getElementById('vidsrc-player');window.addEventListener('message',function(e){if(e.origin!=='https://vidsrc.sh'||e.source!==f.contentWindow)return;var m=e.data;if(!m||m.type!=='PLAYER_EVENT'||!m.data)return;var p=m.data.player_progress,d=m.data.player_duration;if(typeof p==='number'&&typeof d==='number'&&isFinite(p)&&isFinite(d)&&d>0&&window.CinemaVidSrc){window.CinemaVidSrc.onVidSrcProgress(p,d);}});})();</script></body></html>"""
+                        val html = """<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,viewport-fit=cover"><style>*{box-sizing:border-box}html,body{position:fixed;inset:0;margin:0;padding:0;width:100%;height:100%;min-height:100%;background:#000;overflow:hidden}iframe{position:absolute;inset:0;display:block;border:0;margin:0;padding:0;width:100%;height:100%;}</style></head><body><iframe id="vidsrc-player" src="$iframeUrl" allow="autoplay; fullscreen; picture-in-picture; encrypted-media" allowfullscreen referrerpolicy="origin"></iframe><script>(function(){var f=document.getElementById('vidsrc-player');window.addEventListener('message',function(e){if(e.origin!=='https://vidsrc.sh'||e.source!==f.contentWindow)return;var m=e.data;if(!m||m.type!=='PLAYER_EVENT'||!m.data)return;var p=m.data.player_progress,d=m.data.player_duration;if(typeof p==='number'&&typeof d==='number'&&isFinite(p)&&isFinite(d)&&d>0&&window.CinemaVidSrc){window.CinemaVidSrc.onVidSrcProgress(p,d);}});})();</script></body></html>"""
                         wv.loadDataWithBaseURL("https://vidsrc.sh/", html, "text/html", "UTF-8", null)
                     } else {
                         wv.loadUrl(url)
