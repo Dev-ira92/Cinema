@@ -7,6 +7,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -232,12 +233,37 @@ object TorrentApi {
 
         val startedAt = System.nanoTime()
         return try {
-            val items = block()
+            var items: List<TorrentOption>? = null
+            var lastError: Exception? = null
+            // Retry only transient network/server failures once. A valid empty result is
+            // still a successful response and is never retried.
+            for (attempt in 0..1) {
+                try {
+                    items = block()
+                    lastError = null
+                    break
+                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    lastError = error
+                    val message = error.message.orEmpty()
+                    val serverError = Regex("HTTP\\s+5\\d{2}", RegexOption.IGNORE_CASE)
+                        .containsMatchIn(message)
+                    val transient = error is java.io.IOException || serverError
+                    if (attempt == 0 && transient) {
+                        delay(800L)
+                    } else {
+                        break
+                    }
+                }
+            }
+            lastError?.let { throw it }
+            val successfulItems = items.orEmpty()
             synchronized(providerHealthLock) {
                 providerHealth[healthKey] = ProviderHealth()
             }
             SourceExecution(
-                succeeded = true, items = items, name = name,
+                succeeded = true, items = successfulItems, name = name,
                 durationMs = ((System.nanoTime() - startedAt) / 1_000_000L).coerceAtLeast(0L)
             )
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
