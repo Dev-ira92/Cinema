@@ -1,53 +1,63 @@
 package com.cinema.data.api
 
 import android.net.Uri
+import java.net.URLEncoder
+import java.nio.charset.StandardCharsets
 
-/** One embeddable player site. Both servers are played by the in-app player after the video link is extracted. */
+/** An embeddable streaming provider shown in the source picker. */
 data class EmbedServer(val id: String, val label: String, val host: String)
 
 object Server2 {
-
     const val HOST = "player.cinezo.live"
     const val HOST2 = "vidfast.pro"
-
-    /** The first server of the original app (VidAPI player). It takes an IMDb id (tt…) or a TMDB id and `ds_lang` for subtitles. */
     const val HOST3 = "vaplayer.ru"
+    const val VIDLINK_HOST = "vidlink.pro"
 
-    /** Display order: vidfast first, Cinezo second. Code must look servers up by id, never by position. */
+    /** VidLink is the first source; the legacy sources keep stable IDs. */
     val servers = listOf(
-        EmbedServer("s2", "سرور ۱", HOST2),
-        EmbedServer("s1", "سرور ۲", HOST),
-        EmbedServer("s3", "سرور ۳", HOST3)
+        EmbedServer("vidlink", "VidLink", VIDLINK_HOST),
+        EmbedServer("s2", "Vidfast", HOST2),
+        EmbedServer("s1", "Cinezo", HOST),
+        EmbedServer("s3", "VAPLayer", HOST3)
     )
 
-    /** Index of Cinezo ("s1"): the only server whose video link the downloader can extract. */
+    /** Cinezo remains the only legacy provider whose media URL is supported by the extractor. */
     val extractableIndex: Int get() = servers.indexOfFirst { it.id == "s1" }.coerceAtLeast(0)
 
-    // vidfast.pro redirects to vidfast.vc
-    private val ALLOWED_HOSTS = setOf(HOST, HOST2, "vidfast.vc", HOST3)
-
+    private val ALLOWED_HOSTS = setOf(HOST, HOST2, "vidfast.vc", HOST3, VIDLINK_HOST, "www.vidlink.pro")
     private fun digits(id: String?): String? = id?.filter { it.isDigit() }?.ifBlank { null }
-
-    /** Subtitle language for Server 1's own player ("" = off). */
-    private fun langQuery(lang: String): String = if (lang.isBlank()) "" else "?lang=$lang"
-
-    // ── Server 1 (Cinezo) ────────────────────────────────────────────────────
+    private fun enc(value: String): String = URLEncoder.encode(value, StandardCharsets.UTF_8.name())
+    private fun vidLinkOptions(title: String? = null, poster: String? = null, tv: Boolean = false): String {
+        val q = linkedMapOf(
+            "primaryColor" to "FFD700",
+            "secondaryColor" to "1A1A1D",
+            "iconColor" to "FFFFFF",
+            "icons" to "default",
+            "title" to "true",
+            "poster" to "true",
+            "autoplay" to "false"
+        )
+        if (tv) q["nextbutton"] = "true"
+        if (!title.isNullOrBlank()) q["title"] = enc(title)
+        if (!poster.isNullOrBlank()) q["poster"] = enc(poster)
+        return q.entries.joinToString("&") { "${it.key}=${it.value}" }
+    }
 
     fun movieUrl(tmdbId: String?, subLang: String = ""): String? {
         val id = digits(tmdbId) ?: return null
-        return "https://$HOST/embed/movie/$id${langQuery(subLang)}"
+        return "https://$HOST/embed/movie/$id" + if (subLang.isBlank()) "" else "?lang=$subLang"
     }
 
     fun tvUrl(tmdbId: String?, season: Int, episode: Int, subLang: String = ""): String? {
         val id = digits(tmdbId) ?: return null
-        return "https://$HOST/embed/tv/$id/$season/$episode${langQuery(subLang)}"
+        if (season < 0 || episode < 1) return null
+        return "https://$HOST/embed/tv/$id/$season/$episode" + if (subLang.isBlank()) "" else "?lang=$subLang"
     }
-
-    // ── Any server by index ──────────────────────────────────────────────────
 
     fun movieUrlFor(index: Int, tmdbId: String?, subLang: String = "", imdbId: String? = null): String? {
         val id = digits(tmdbId)
         return when (servers.getOrNull(index)?.id) {
+            "vidlink" -> id?.let { "https://$VIDLINK_HOST/movie/$it?${vidLinkOptions()}" }
             "s1" -> id?.let { movieUrl(it, subLang) }
             "s2" -> id?.let { "https://$HOST2/movie/$it?autoPlay=true" }
             "s3" -> (imdbId ?: id)?.let { "https://$HOST3/embed/movie/$it${dsLang(subLang)}" }
@@ -57,7 +67,9 @@ object Server2 {
 
     fun tvUrlFor(index: Int, tmdbId: String?, season: Int, episode: Int, subLang: String = "", imdbId: String? = null): String? {
         val id = digits(tmdbId)
+        if (season < 0 || episode < 1) return null
         return when (servers.getOrNull(index)?.id) {
+            "vidlink" -> id?.let { "https://$VIDLINK_HOST/tv/$it/$season/$episode?${vidLinkOptions(tv = true)}" }
             "s1" -> id?.let { tvUrl(it, season, episode, subLang) }
             "s2" -> id?.let { "https://$HOST2/tv/$it/$season/$episode?autoPlay=true" }
             "s3" -> (imdbId ?: id)?.let { "https://$HOST3/embed/tv/$it/$season/$episode${dsLang(subLang)}" }
@@ -65,23 +77,29 @@ object Server2 {
         }
     }
 
-    private fun dsLang(lang: String): String = if (lang.isBlank()) "" else "?ds_lang=$lang"
-
-    // ── Page rules ───────────────────────────────────────────────────────────
-
-    fun isAllowedUrl(url: String): Boolean {
-        val host = Uri.parse(url).host ?: return false
-        return host in ALLOWED_HOSTS
+    /** VidLink anime URLs require a MyAnimeList ID (not a TMDB or IMDb ID). */
+    fun animeUrl(malId: String?, episode: Int, subOrDub: String = "sub", fallback: Boolean = true): String? {
+        val id = digits(malId) ?: return null
+        if (episode < 1) return null
+        val mode = subOrDub.lowercase().takeIf { it == "sub" || it == "dub" } ?: return null
+        return "https://$VIDLINK_HOST/anime/$id/$episode/$mode" + if (fallback) "?fallback=true" else ""
     }
 
-    /** Both servers are extracted silently, so no page needs the user. */
-    @Suppress("UNUSED_PARAMETER")
-    fun isInteractive(url: String): Boolean = false
+    private fun dsLang(lang: String): String = if (lang.isBlank()) "" else "?ds_lang=$lang"
 
-    /** The page that makes the video requests: its address must be the Referer of the video requests. */
+    fun isAllowedUrl(url: String): Boolean {
+        val uri = runCatching { Uri.parse(url) }.getOrNull() ?: return false
+        return uri.scheme in setOf("https", "http") && uri.host?.lowercase() in ALLOWED_HOSTS
+    }
+
+    /** VidLink is an interactive embed and must be rendered in the in-app WebView. */
+    fun isInteractive(url: String): Boolean =
+        runCatching { Uri.parse(url).host?.lowercase() in setOf(VIDLINK_HOST, "www.$VIDLINK_HOST") }.getOrDefault(false)
+
     fun refererFor(pageUrl: String): String {
         val host = Uri.parse(pageUrl).host.orEmpty()
         return when {
+            host == VIDLINK_HOST || host == "www.$VIDLINK_HOST" -> "https://$VIDLINK_HOST/"
             host.startsWith("vidfast") -> "https://vidfast.vc/"
             host.endsWith(HOST3) -> "https://$HOST3/"
             else -> "https://$HOST/"
