@@ -43,7 +43,17 @@ data class TorrentOption(
 data class TorrentSourceStatus(
     val source: String,
     val succeeded: Boolean,
-    val resultCount: Int = 0
+    val resultCount: Int = 0,
+    val durationMs: Long = 0L,
+    val error: String? = null
+)
+
+private data class SourceExecution(
+    val succeeded: Boolean,
+    val items: List<TorrentOption>,
+    val name: String,
+    val durationMs: Long,
+    val error: String? = null
 )
 
 data class TorrentSearchResponse(
@@ -80,8 +90,8 @@ object TorrentApi {
         .build()
 
     /**
-     * Search all configured public sources. A null response means every provider failed
-     * at the transport/API level; an empty options list means sources answered but found none.
+     * Search all configured sources. Provider failures remain in the response so the UI can
+     * explain which source failed and why, including when every provider is unavailable.
      */
     suspend fun search(
         title: String,
@@ -105,7 +115,7 @@ object TorrentApi {
 
         val enabled = enabledProviders ?: setOf("knaben", "torrentscsv", "thepiratebay", "nyaa", "yts", "subsplease", "bitsearch", "eztv", "torrentfunk", "limetorrents", "unit3d", "jackett", "prowlarr")
         val order = providerOrder ?: listOf("knaben", "torrentscsv", "thepiratebay", "nyaa", "yts", "subsplease", "bitsearch", "eztv", "torrentfunk", "limetorrents", "unit3d", "jackett", "prowlarr")
-        val jobs = mutableListOf<kotlinx.coroutines.Deferred<Triple<Boolean, List<TorrentOption>, String>>>()
+        val jobs = mutableListOf<kotlinx.coroutines.Deferred<SourceExecution>>()
         order.forEach { provider ->
             if (provider !in enabled) return@forEach
             when (provider) {
@@ -133,9 +143,7 @@ object TorrentApi {
         if (jobs.isEmpty()) return@coroutineScope TorrentSearchResponse(emptyList(), emptyList())
 
         val results = jobs.awaitAll()
-        if (results.none { it.first }) return@coroutineScope null
-
-        val merged = results.flatMap { it.second }
+        val merged = results.flatMap { it.items }
             .filter { it.magnet.startsWith("magnet:?", ignoreCase = true) }
             .distinctBy { dedupeKey(it) }
             .map { rankOption(it, isTv, pickRules) }
@@ -174,7 +182,15 @@ object TorrentApi {
 
         TorrentSearchResponse(
             options = merged,
-            sources = results.map { (ok, items, name) -> TorrentSourceStatus(name, ok, items.size) }
+            sources = results.map { result ->
+                TorrentSourceStatus(
+                    source = result.name,
+                    succeeded = result.succeeded,
+                    resultCount = result.items.size,
+                    durationMs = result.durationMs,
+                    error = result.error
+                )
+            }
         )
     }
 
@@ -185,10 +201,35 @@ object TorrentApi {
     private suspend fun sourceResult(
         name: String,
         block: suspend () -> List<TorrentOption>
-    ): Triple<Boolean, List<TorrentOption>, String> = try {
-        Triple(true, block(), name)
-    } catch (_: Exception) {
-        Triple(false, emptyList(), name)
+    ): SourceExecution {
+        val startedAt = System.nanoTime()
+        return try {
+            val items = block()
+            SourceExecution(
+                succeeded = true, items = items, name = name,
+                durationMs = ((System.nanoTime() - startedAt) / 1_000_000L).coerceAtLeast(0L)
+            )
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            val reason = when (error) {
+                is java.net.SocketTimeoutException -> "مهلت پاسخ تمام شد"
+                is java.net.UnknownHostException -> "دامنه منبع پیدا نشد"
+                is java.io.IOException -> "خطای ارتباط شبکه"
+                else -> {
+                    val message = error.message.orEmpty()
+                    val httpCode = Regex("HTTP\\s+(\\d{3})", RegexOption.IGNORE_CASE)
+                        .find(message)?.groupValues?.getOrNull(1)
+                    if (httpCode != null) "پاسخ ناموفق سرور (HTTP $httpCode)"
+                    else "خطا در دریافت یا پردازش پاسخ"
+                }
+            }
+            SourceExecution(
+                succeeded = false, items = emptyList(), name = name,
+                durationMs = ((System.nanoTime() - startedAt) / 1_000_000L).coerceAtLeast(0L),
+                error = reason
+            )
+        }
     }
 
     private fun buildQuery(title: String, year: String, isTv: Boolean, season: Int?, episode: Int?): String {
