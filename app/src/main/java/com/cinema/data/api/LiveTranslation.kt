@@ -14,6 +14,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import org.json.JSONArray
+import org.json.JSONObject
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -46,6 +48,8 @@ class LiveTranslation(originalVtt: String, private val targetLang: String, priva
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     private val _progress = MutableStateFlow(0)
+    private val _paused = MutableStateFlow(false)
+    val paused: StateFlow<Boolean> = _paused.asStateFlow()
     /** 0..100: how much of the whole file is translated. */
     val progress: StateFlow<Int> = _progress.asStateFlow()
 
@@ -54,7 +58,19 @@ class LiveTranslation(originalVtt: String, private val targetLang: String, priva
     /** Called by the player a few times per second. */
     fun setPosition(ms: Long) { positionMs = ms }
 
-    fun stop() { job?.cancel(); job = null }
+    fun stop() { job?.cancel(); job = null; _paused.value = true }
+
+    /** Pause after the current translation batch; completed cues are checkpointed. */
+    fun pause() {
+        _paused.value = true
+        job?.cancel()
+        job = null
+    }
+
+    /** Resume from the last saved cue without retranslating completed lines. */
+    fun resume(cacheFile: File) {
+        if (_paused.value || job?.isActive != true) start(cacheFile)
+    }
 
     /** The text to show at [ms]: translated if ready, otherwise the original line; null when no cue is active. */
     fun textAt(ms: Long): String? {
@@ -71,10 +87,13 @@ class LiveTranslation(originalVtt: String, private val targetLang: String, priva
     }
 
     fun start(cacheFile: File) {
-        if (job != null || cues.isEmpty()) return
+        if (job?.isActive == true || cues.isEmpty()) return
+        _paused.value = false
         job = scope.launch {
             var ml: Translator? = null
             try {
+                restorePartial(cacheFile)
+                _progress.value = translatedCount() * 100 / cues.size
                 ml = prepareMlKit()
                 var failures = 0
                 while (isActive) {
@@ -82,18 +101,56 @@ class LiveTranslation(originalVtt: String, private val targetLang: String, priva
                     if (batch.isEmpty()) break
                     val out = translate(batch.map { cues[it].text }, ml)
                     var ok = 0
-                    batch.forEachIndexed { k, idx -> out[k]?.takeIf { it.isNotBlank() }?.let { done.set(idx, it); ok++ } }
+                    batch.forEachIndexed { k, idx ->
+                        out[k]?.takeIf { it.isNotBlank() }?.let { done.set(idx, it); ok++ }
+                    }
                     _progress.value = translatedCount() * 100 / cues.size
+                    writePartial(cacheFile)
                     if (ok == 0) {
                         failures++
-                        if (failures >= 4) break        // offline or blocked: stop, original text stays visible
+                        if (failures >= 4) break
                         delay(1500L * failures)
                     } else failures = 0
                     delay(20)
                 }
-                if (translatedCount() == cues.size) writeCache(cacheFile)
+                if (translatedCount() == cues.size) {
+                    writeCache(cacheFile)
+                    File(cacheFile.absolutePath + ".partial").delete()
+                }
             } finally {
                 runCatching { ml?.close() }
+                if (!isActive && !_paused.value) _paused.value = true
+            }
+        }
+    }
+
+    private fun restorePartial(cacheFile: File) {
+        val file = File(cacheFile.absolutePath + ".partial")
+        if (!file.exists() || file.length() > 8L * 1024L * 1024L) return
+        runCatching {
+            val arr = JSONArray(file.readText())
+            for (i in 0 until arr.length()) {
+                val item = arr.optJSONObject(i) ?: continue
+                val index = item.optInt("i", -1)
+                val value = item.optString("t")
+                if (index in cues.indices && value.isNotBlank()) done.set(index, value)
+            }
+        }
+    }
+
+    private fun writePartial(cacheFile: File) {
+        runCatching {
+            val arr = JSONArray()
+            for (i in cues.indices) {
+                val value = done.get(i) ?: continue
+                arr.put(JSONObject().put("i", i).put("t", value))
+            }
+            val file = File(cacheFile.absolutePath + ".partial")
+            val temp = File(file.absolutePath + ".tmp")
+            temp.writeText(arr.toString())
+            if (!temp.renameTo(file)) {
+                temp.copyTo(file, overwrite = true)
+                temp.delete()
             }
         }
     }
