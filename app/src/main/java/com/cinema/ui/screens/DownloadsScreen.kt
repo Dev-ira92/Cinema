@@ -112,13 +112,19 @@ private fun querySystemDownloads(context: android.content.Context): List<SystemD
 fun DownloadsScreen(onPlay: (uri: String, title: String) -> Unit) {
     val context = LocalContext.current
     val progress by HlsDownloader.state.collectAsState()
-    val queuedTitles by HlsDownloader.queueTitles.collectAsState()
+    val queuedItems by HlsDownloader.queueItems.collectAsState()
+    var selectedQueueIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var refresh by remember { mutableIntStateOf(0) }
     var files by remember { mutableStateOf<List<DownloadedFile>?>(null) }
     var confirmAll by remember { mutableStateOf(false) }
     var confirmOne by remember { mutableStateOf<DownloadedFile?>(null) }
     var systemDownloads by remember { mutableStateOf<List<SystemDownloadTask>>(emptyList()) }
     var completedSystemIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
+
+    LaunchedEffect(queuedItems) {
+        val currentIds = queuedItems.map { it.id }.toSet()
+        selectedQueueIds = selectedQueueIds.intersect(currentIds)
+    }
 
     // Android DownloadManager runs independently of the app; refresh its live status while this page is visible.
     LaunchedEffect(Unit) {
@@ -245,27 +251,70 @@ fun DownloadsScreen(onPlay: (uri: String, title: String) -> Unit) {
                 }
             }
 
-            if (queuedTitles.isNotEmpty()) {
+            if (queuedItems.isNotEmpty()) {
                 item(key = "queue_header") {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("صف دانلود", color = CinemaText, style = MaterialTheme.typography.titleMedium,
-                            modifier = Modifier.weight(1f))
-                        GlassChip("خالی کردن صف", false, { HlsDownloader.clearQueue() })
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text("صف دانلود داخل برنامه (HLS)", color = CinemaText, style = MaterialTheme.typography.titleMedium)
+                                Text("ترتیب اجرا · هر بار یک دانلود فعال", color = CinemaHint,
+                                    style = MaterialTheme.typography.bodySmall)
+                            }
+                            GlassChip("خالی کردن صف", false, {
+                                HlsDownloader.clearQueue()
+                                selectedQueueIds = emptySet()
+                            })
+                        }
+                        if (selectedQueueIds.isNotEmpty()) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text("${selectedQueueIds.size} مورد انتخاب شده", color = CinemaHint,
+                                    style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                                GlassChip("حذف انتخاب‌شده", false, {
+                                    HlsDownloader.removeQueuedItems(selectedQueueIds)
+                                    selectedQueueIds = emptySet()
+                                })
+                            }
+                        }
                     }
                 }
-                items(queuedTitles.size, key = { "queued_$it" }) { index ->
-                    GlassPanel(level = GlassLevel.Subtle) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Column(Modifier.weight(1f)) {
-                                Text(queuedTitles[index], color = CinemaText, style = MaterialTheme.typography.bodyMedium,
-                                    maxLines = 2, overflow = TextOverflow.Ellipsis)
-                                Text("در انتظار دانلود", color = CinemaHint, style = MaterialTheme.typography.bodySmall)
+                items(queuedItems, key = { "queued_${it.id}" }) { item ->
+                    val index = queuedItems.indexOfFirst { it.id == item.id }
+                    val selected = item.id in selectedQueueIds
+                    GlassPanel(level = if (selected) GlassLevel.Normal else GlassLevel.Subtle) {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                    Text(item.title, color = CinemaText, style = MaterialTheme.typography.bodyMedium,
+                                        maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                    Text("در انتظار · کیفیت ${item.quality}", color = CinemaHint,
+                                        style = MaterialTheme.typography.bodySmall)
+                                }
+                                GlassChip("انتخاب", selected, {
+                                    selectedQueueIds = if (selected) selectedQueueIds - item.id
+                                        else selectedQueueIds + item.id
+                                })
+                                GlassIconButton(
+                                    icon = Icons.Rounded.Close, contentDescription = "حذف از صف",
+                                    visualSize = 34.dp, iconSize = 17.dp, level = GlassLevel.Subtle,
+                                    onClick = {
+                                        HlsDownloader.removeQueuedItems(setOf(item.id))
+                                        selectedQueueIds = selectedQueueIds - item.id
+                                    }
+                                )
                             }
-                            GlassIconButton(
-                                icon = Icons.Rounded.Close, contentDescription = "حذف از صف",
-                                visualSize = 34.dp, iconSize = 17.dp, level = GlassLevel.Subtle,
-                                onClick = { HlsDownloader.removeQueued(index) }
-                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically) {
+                                GlassChip("اولویت بعدی", false, {
+                                    HlsDownloader.prioritizeQueued(index)
+                                }, enabled = index > 0)
+                                GlassChip("↑", false, {
+                                    HlsDownloader.moveQueued(index, -1)
+                                }, enabled = index > 0)
+                                GlassChip("↓", false, {
+                                    HlsDownloader.moveQueued(index, 1)
+                                }, enabled = index < queuedItems.lastIndex)
+                            }
                         }
                     }
                 }
