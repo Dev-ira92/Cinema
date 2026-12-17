@@ -213,7 +213,7 @@ object TorrentStreamer {
                     if (!source.isFile || source.length() < 1L) continue
                     val ext = source.extension.lowercase()
                     val raw = runCatching { source.readText(Charsets.UTF_8) }.getOrNull() ?: continue
-                    val vtt = com.cinema.data.api.SubtitleConverter.toVtt(raw, ext) ?: continue
+                    val vtt = com.cinema.data.api.SubtitleConverter.toVtt(raw, ext, AppPrefs.subtitleDelayMs(app)) ?: continue
                     val converted = File(persistentSubtitleDir, "${titleKey(title)}_${season ?: 0}_${episode ?: 0}_$subIndex.vtt")
                     val written = runCatching { converted.writeText(vtt, Charsets.UTF_8); true }.getOrDefault(false)
                     if (!written) continue
