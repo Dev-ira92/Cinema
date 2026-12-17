@@ -19,6 +19,7 @@ import org.xmlpull.v1.XmlPullParser
 import java.io.StringReader
 import java.util.Locale
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.ConcurrentHashMap
 
 /** One torrent result normalized across all search providers. */
 data class TorrentOption(
@@ -73,6 +74,18 @@ data class TorrentSearchResponse(
  * for streaming the selected magnet.
  */
 object TorrentApi {
+    private data class ProviderHealth(
+        var consecutiveFailures: Int = 0,
+        var blockedUntilMs: Long = 0L
+    )
+
+    // Circuit breaker is intentionally in-memory: provider health is transient and must not
+    // modify the user's enabled-provider preferences. A fresh app process starts probing again.
+    private val providerHealth = ConcurrentHashMap<String, ProviderHealth>()
+    private val providerHealthLock = Any()
+    private const val PROVIDER_FAILURE_THRESHOLD = 3
+    private const val PROVIDER_COOLDOWN_MS = 120_000L
+
     private val YTS_MIRRORS = listOf("https://yts.mx", "https://yts.lt", "https://yts.am")
 
     private val TRACKERS = listOf(
@@ -202,9 +215,27 @@ object TorrentApi {
         name: String,
         block: suspend () -> List<TorrentOption>
     ): SourceExecution {
+        val healthKey = name.trim().lowercase(Locale.ROOT)
+        val now = System.currentTimeMillis()
+        val remainingCooldown = synchronized(providerHealthLock) {
+            providerHealth[healthKey]?.blockedUntilMs?.minus(now)?.coerceAtLeast(0L) ?: 0L
+        }
+        if (remainingCooldown > 0L) {
+            return SourceExecution(
+                succeeded = false,
+                items = emptyList(),
+                name = name,
+                durationMs = 0L,
+                error = "پس از خطاهای متوالی، منبع موقتاً در انتظار بازیابی است؛ حدود ${((remainingCooldown + 999L) / 1000L)} ثانیه دیگر دوباره آزمایش می‌شود"
+            )
+        }
+
         val startedAt = System.nanoTime()
         return try {
             val items = block()
+            synchronized(providerHealthLock) {
+                providerHealth[healthKey] = ProviderHealth()
+            }
             SourceExecution(
                 succeeded = true, items = items, name = name,
                 durationMs = ((System.nanoTime() - startedAt) / 1_000_000L).coerceAtLeast(0L)
@@ -224,10 +255,20 @@ object TorrentApi {
                     else "خطا در دریافت یا پردازش پاسخ"
                 }
             }
+            val enteredCooldown = synchronized(providerHealthLock) {
+                val health = providerHealth.getOrPut(healthKey) { ProviderHealth() }
+                health.consecutiveFailures += 1
+                if (health.consecutiveFailures >= PROVIDER_FAILURE_THRESHOLD) {
+                    health.consecutiveFailures = 0
+                    health.blockedUntilMs = System.currentTimeMillis() + PROVIDER_COOLDOWN_MS
+                    true
+                } else false
+            }
+            val displayedReason = if (enteredCooldown) "$reason؛ منبع پس از ۳ خطای متوالی برای ۲ دقیقه متوقف شد" else reason
             SourceExecution(
                 succeeded = false, items = emptyList(), name = name,
                 durationMs = ((System.nanoTime() - startedAt) / 1_000_000L).coerceAtLeast(0L),
-                error = reason
+                error = displayedReason
             )
         }
     }
