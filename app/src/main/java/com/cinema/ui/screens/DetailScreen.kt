@@ -211,6 +211,40 @@ fun DetailScreen(
         .sortedBy { it.seasonNumber }
     val maxSeasons = seasonInfos.lastOrNull()?.seasonNumber
         ?: details?.numberOfSeasons?.takeIf { it > 0 } ?: 1
+    var latestAiredSeason by remember(item) { mutableStateOf(0) }
+    var latestAiredEpisode by remember(item) { mutableStateOf(0) }
+    var latestAiredName by remember(item) { mutableStateOf("") }
+    var latestAiredDate by remember(item) { mutableStateOf("") }
+
+    // Check the newest aired episode when opening a show. Only recent seasons are queried.
+    LaunchedEffect(details?.id, item.isTv, apiKey) {
+        if (!item.isTv || details == null || seasonInfos.isEmpty()) return@LaunchedEffect
+        val today = java.text.SimpleDateFormat("yyyy-MM-dd", Locale.US).format(java.util.Date())
+        val api = com.cinema.data.api.TmdbApi.service
+        val seasonsToCheck = seasonInfos.sortedByDescending { it.seasonNumber }.take(4)
+        for (seasonInfo in seasonsToCheck) {
+            val seasonNumber = seasonInfo.seasonNumber ?: continue
+            val aired = runCatching {
+                api.season(details.id ?: return@runCatching com.cinema.data.api.TmdbSeason(), seasonNumber, vm.language)
+                    .episodes.orEmpty()
+                    .filter { !it.airDate.isNullOrBlank() && it.airDate <= today && (it.episodeNumber ?: 0) > 0 }
+                    .maxByOrNull { it.episodeNumber ?: 0 }
+            }.getOrNull()
+            if (aired != null) {
+                latestAiredSeason = seasonNumber
+                latestAiredEpisode = aired.episodeNumber ?: 0
+                latestAiredName = aired.name.orEmpty()
+                latestAiredDate = aired.airDate.orEmpty()
+                com.cinema.data.SeriesTracker.updateLatest(
+                    context, item, latestAiredSeason, latestAiredEpisode,
+                    latestAiredName, latestAiredDate
+                )
+                break
+            }
+        }
+    }
+
+    val trackedSeries = if (item.isTv) com.cinema.data.SeriesTracker.find(item) else null
     val maxEpisodes = seasonInfos.firstOrNull { it.seasonNumber == selectedSeason }?.episodeCount
         ?: state.episodes.size.takeIf { it > 0 }
         ?: 24   // only when TMDB gave no counts at all
@@ -400,6 +434,49 @@ fun DetailScreen(
                 val chosenUrl = if (source == torrentSource) "torrent" else chosenServerUrl
                 val ready     = chosenUrl != null && !notAired
                 val preparing = false
+
+                // Follow a TV show and surface newly aired episodes.
+                if (item.isTv && details != null) {
+                    val tracked = com.cinema.data.SeriesTracker.find(item)
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        GlassChip(
+                            label = if (tracked == null) "دنبال کردن سریال" else "دنبال‌شده · لغو پیگیری",
+                            selected = tracked != null,
+                            onClick = {
+                                if (tracked == null) {
+                                    com.cinema.data.SeriesTracker.follow(
+                                        context, item, latestAiredSeason, latestAiredEpisode,
+                                        latestAiredName, latestAiredDate
+                                    )
+                                    android.widget.Toast.makeText(context, "سریال به فهرست پیگیری اضافه شد", android.widget.Toast.LENGTH_SHORT).show()
+                                } else {
+                                    com.cinema.data.SeriesTracker.unfollow(context, item)
+                                    android.widget.Toast.makeText(context, "پیگیری سریال لغو شد", android.widget.Toast.LENGTH_SHORT).show()
+                                }
+                            }
+                        )
+                        tracked?.let { entry ->
+                            if (entry.hasNewEpisode) {
+                                GlassPanel(contentPadding = androidx.compose.foundation.layout.PaddingValues(12.dp)) {
+                                    Text(
+                                        text = "قسمت جدید منتشر شده: فصل ${entry.latestSeason} · قسمت ${entry.latestEpisode}" +
+                                            (entry.latestName.takeIf { it.isNotBlank() }?.let { " — $it" } ?: ""),
+                                        color = CinemaSecondary,
+                                        style = MaterialTheme.typography.bodyMedium
+                                    )
+                                    if (entry.latestAirDate.isNotBlank()) {
+                                        Text("تاریخ انتشار: ${entry.latestAirDate}", color = CinemaMuted, style = MaterialTheme.typography.bodySmall)
+                                    }
+                                    GlassChip("علامت‌گذاری به‌عنوان دیده‌شده", false, {
+                                        com.cinema.data.SeriesTracker.markCaughtUp(context, item)
+                                    })
+                                }
+                            } else {
+                                Text("این سریال در فهرست پیگیری شماست.", color = CinemaMuted, style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                    }
+                }
 
                 // Season / episode selector (TV only)
                 if (item.isTv && details != null) {

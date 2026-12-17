@@ -46,6 +46,7 @@ fun HistoryScreen(onMediaClick: (MediaItem) -> Unit) {
 
     var tab by remember { mutableStateOf(0) }   // 0 = history, 1 = library
     val favorites = com.cinema.data.Favorites.items
+    val followedSeries = com.cinema.data.SeriesTracker.items
     var libraryQuery by remember { mutableStateOf("") }
     var libraryType by remember { mutableStateOf(0) } // all, movies, series
     var librarySort by remember { mutableStateOf(0) } // newest, title, rating
@@ -73,9 +74,9 @@ fun HistoryScreen(onMediaClick: (MediaItem) -> Unit) {
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column(Modifier.weight(1f)) {
-                    Text(if (tab == 0) "سابقه" else "کتابخانه من", color = CinemaText, style = MaterialTheme.typography.headlineSmall)
+                    Text(when (tab) { 0 -> "سابقه"; 1 -> "کتابخانه من"; else -> "سریال‌های تحت پیگیری" }, color = CinemaText, style = MaterialTheme.typography.headlineSmall)
                     Text(
-                        if (tab == 0) "آخرین فیلم‌ها و سریال‌هایی که پخش کرده‌اید" else "فیلم‌ها و سریال‌هایی که برای تماشا ذخیره کرده‌اید",
+                        when (tab) { 0 -> "آخرین فیلم‌ها و سریال‌هایی که پخش کرده‌اید"; 1 -> "فیلم‌ها و سریال‌هایی که برای تماشا ذخیره کرده‌اید"; else -> "قسمت‌های تازه سریال‌های دنبال‌شده را اینجا ببینید" },
                         color = CinemaHint, style = MaterialTheme.typography.bodySmall
                     )
                 }
@@ -91,6 +92,7 @@ fun HistoryScreen(onMediaClick: (MediaItem) -> Unit) {
             ) {
                 GlassChip("سابقه (${entries.size})", tab == 0, { tab = 0 })
                 GlassChip("کتابخانه (${favorites.size})", tab == 1, { tab = 1 })
+                GlassChip("پیگیری سریال‌ها (${followedSeries.size})", tab == 2, { tab = 2 })
             }
 
             if (tab == 1 && favorites.isNotEmpty()) {
@@ -117,7 +119,7 @@ fun HistoryScreen(onMediaClick: (MediaItem) -> Unit) {
                 }
             }
 
-            val empty = if (tab == 0) entries.isEmpty() else favorites.isEmpty()
+            val empty = when (tab) { 0 -> entries.isEmpty(); 1 -> favorites.isEmpty(); else -> followedSeries.isEmpty() }
             if (empty) {
                 Column(
                     Modifier.fillMaxSize().padding(bottom = 80.dp),
@@ -125,10 +127,11 @@ fun HistoryScreen(onMediaClick: (MediaItem) -> Unit) {
                     verticalArrangement = Arrangement.Center
                 ) {
                     Text(
-                        if (tab == 0) "هنوز چیزی تماشا نکرده‌اید" else "کتابخانه شما خالی است",
+                        when (tab) { 0 -> "هنوز چیزی تماشا نکرده‌اید"; 1 -> "کتابخانه شما خالی است"; else -> "هنوز سریالی را دنبال نمی‌کنید" },
                         color = CinemaMuted, style = MaterialTheme.typography.titleMedium
                     )
                     if (tab == 1) Text("در صفحه‌ی هر فیلم یا سریال روی قلب بزنید تا ذخیره شود.", color = CinemaHint, style = MaterialTheme.typography.bodySmall)
+                    if (tab == 2) Text("در صفحه جزئیات هر سریال گزینه «دنبال کردن سریال» را انتخاب کنید.", color = CinemaHint, style = MaterialTheme.typography.bodySmall)
                 }
             } else if (tab == 0) {
                 MediaGrid(
@@ -142,6 +145,25 @@ fun HistoryScreen(onMediaClick: (MediaItem) -> Unit) {
                         subtitle = date.format(Date(e.watchedAt)) + if (e.label != e.item.title) "  ·  " + e.label.removePrefix(e.item.title).trim() else "",
                         rating = e.item.rating,
                         onClick = { onMediaClick(e.item) }
+                    )
+                }
+            } else if (tab == 2) {
+                MediaGrid(
+                    list = followedSeries, itemKey = { it.item.key },
+                    loading = false, error = null,
+                    emptyText = "هنوز سریالی را دنبال نمی‌کنید.",
+                    modifier = Modifier.weight(1f)
+                ) { tracked ->
+                    GlassPosterCard(
+                        title = tracked.item.title,
+                        posterUrl = tracked.item.posterUrl,
+                        subtitle = when {
+                            tracked.hasNewEpisode -> "قسمت جدید: فصل ${tracked.latestSeason} قسمت ${tracked.latestEpisode}"
+                            tracked.latestSeason > 0 -> "آخرین قسمت: فصل ${tracked.latestSeason} قسمت ${tracked.latestEpisode}"
+                            else -> "در حال پیگیری"
+                        },
+                        rating = tracked.item.rating,
+                        onClick = { onMediaClick(tracked.item) }
                     )
                 }
             } else {
