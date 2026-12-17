@@ -795,7 +795,16 @@ fun DetailScreen(
             serverUrls = Server2.servers.indices.map { urlFor(it) },
             initialServer = if (source < torrentSource) source else Server2.extractableIndex,
             playTitle = if (item.isTv) "${item.title} S${selectedSeason}E${selectedEpisode}" else item.title,
-            onPlay = onPlay,
+            onPlay = { url, title ->
+                onPlay(
+                    url,
+                    title,
+                    MediaIds.tmdbOrNull(item.tmdbId).orEmpty(),
+                    item.isTv,
+                    if (item.isTv) selectedSeason else 0,
+                    if (item.isTv) selectedEpisode else 0
+                )
+            },
             onDismiss = { showDownload = false },
             initialTab = sheetTab,
             season = if (item.isTv) selectedSeason else null,
