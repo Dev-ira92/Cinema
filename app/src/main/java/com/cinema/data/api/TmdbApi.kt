@@ -67,7 +67,45 @@ data class TmdbDetails(
     @SerializedName("number_of_seasons") val numberOfSeasons: Int? = null,
     @SerializedName("created_by") val createdBy: List<TmdbCreator>? = null,
     @SerializedName("credits") val credits: TmdbCredits? = null,
-    @SerializedName("seasons") val seasons: List<TmdbSeasonInfo>? = null
+    @SerializedName("seasons") val seasons: List<TmdbSeasonInfo>? = null,
+    @SerializedName("original_title") val originalTitle: String? = null,
+    @SerializedName("original_name") val originalName: String? = null,
+    @SerializedName("original_language") val originalLanguage: String? = null,
+    @SerializedName("status") val status: String? = null,
+    @SerializedName("production_countries") val productionCountries: List<TmdbNamedCountry>? = null,
+    @SerializedName("production_companies") val productionCompanies: List<TmdbProductionCompany>? = null,
+    @SerializedName("spoken_languages") val spokenLanguages: List<TmdbSpokenLanguage>? = null,
+    @SerializedName("vote_count") val voteCount: Int? = null,
+    @SerializedName("budget") val budget: Long? = null,
+    @SerializedName("revenue") val revenue: Long? = null,
+    @SerializedName("homepage") val homepage: String? = null,
+    @SerializedName("videos") val videos: TmdbVideoList? = null
+)
+
+data class TmdbNamedCountry(
+    @SerializedName("name") val name: String? = null,
+    @SerializedName("iso_3166_1") val code: String? = null
+)
+
+data class TmdbProductionCompany(
+    @SerializedName("name") val name: String? = null
+)
+
+data class TmdbSpokenLanguage(
+    @SerializedName("english_name") val englishName: String? = null,
+    @SerializedName("name") val name: String? = null
+)
+
+data class TmdbVideoList(
+    @SerializedName("results") val results: List<TmdbVideo>? = null
+)
+
+data class TmdbVideo(
+    @SerializedName("key") val key: String? = null,
+    @SerializedName("site") val site: String? = null,
+    @SerializedName("name") val name: String? = null,
+    @SerializedName("type") val type: String? = null,
+    @SerializedName("official") val official: Boolean? = null
 )
 
 /** One season entry of a TV show (season_number 0 = specials). */
