@@ -550,12 +550,23 @@ private fun PlayerContent(
                 if (liveCacheFile != null) { lt.start(liveCacheFile); liveTranslation = lt }
             }
 
-            val wyzie = if (tsdb.isNotEmpty() || tsdbRes?.live != null || !hasSubtitleIdentity || direct) emptyList() else withTimeoutOrNull(4_000) {
+            // Use Wyzie as a secondary catalogue whenever TSDB did not provide the
+            // preferred language. TSDB may still return an English fallback track (or a
+            // live translation), so checking only tsdb.isEmpty() would hide alternative
+            // Persian/English files that the user can select manually.
+            val preferredSubtitleLang = langKey(AppPrefs.subtitleLang(context))
+            val hasPreferredTsdb = preferredSubtitleLang.isNotBlank() &&
+                tsdb.any { langKey(it.lang) == preferredSubtitleLang }
+            val wyzie = if (preferredSubtitleLang.isBlank() || hasPreferredTsdb || !hasSubtitleIdentity || direct) emptyList() else withTimeoutOrNull(6_000) {
                 val id = resolvedTmdbId
                 val se = resolvedSeason.takeIf { isTv }
                 val ep = resolvedEpisode.takeIf { isTv }
-                listOf(AppPrefs.subtitleLang(context), "en").filter { it.isNotBlank() }.distinct()
-                    .flatMap { l -> com.cinema.data.api.WyzieApi.search(id, se, ep, l, title).take(2) }
+                listOf(preferredSubtitleLang, "en")
+                    .filter { it.isNotBlank() }
+                    .distinct()
+                    .flatMap { language ->
+                        com.cinema.data.api.WyzieApi.search(id, se, ep, language, title).take(3)
+                    }
             } ?: emptyList()
 
             val prefLang = langKey(AppPrefs.subtitleLang(context))
