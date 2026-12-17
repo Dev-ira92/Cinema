@@ -600,8 +600,16 @@ object TorrentApi {
     )
 
     private fun qualityFrom(name: String): String {
-        val match = Regex("(?i)(2160p|1080p|720p|480p|4k|uhd|web-dl|webrip|bluray)").find(name)
-        return match?.value?.uppercase(Locale.ROOT) ?: "کیفیت نامشخص"
+        val value = name.uppercase(Locale.ROOT)
+        return when {
+            Regex("\\b(2160P|4K|UHD)\\b").containsMatchIn(value) -> "2160p"
+            Regex("\\b1440[PI]?\\b").containsMatchIn(value) -> "1440p"
+            Regex("\\b1080[PI]?\\b").containsMatchIn(value) -> "1080p"
+            Regex("\\b720[PI]?\\b").containsMatchIn(value) -> "720p"
+            Regex("\\b480[PI]?\\b").containsMatchIn(value) -> "480p"
+            Regex("\\b360[PI]?\\b").containsMatchIn(value) -> "360p"
+            else -> "کیفیت نامشخص"
+        }
     }
 
     private fun formatSize(bytes: Long): String = when {
@@ -617,6 +625,7 @@ object TorrentApi {
         val text = "$name ${option.quality} ${option.type}".uppercase(Locale.ROOT)
         val resolution = when {
             Regex("\\b(2160P|4K|UHD)\\b").containsMatchIn(text) -> "2160p"
+            Regex("\\b1440[PI]?\\b").containsMatchIn(text) -> "1440p"
             Regex("\\b1080[PI]?\\b").containsMatchIn(text) -> "1080p"
             Regex("\\b720[PI]?\\b").containsMatchIn(text) -> "720p"
             Regex("\\b480[PI]?\\b").containsMatchIn(text) -> "480p"
@@ -648,6 +657,7 @@ object TorrentApi {
 
         var score = when (resolution) {
             "2160p" -> 38
+            "1440p" -> 36
             "1080p" -> 34
             "720p" -> 25
             "480p" -> 12
@@ -704,11 +714,13 @@ object TorrentApi {
         if (option.sizeBytes > 0L) {
             val plausible = if (isTv) when (resolution) {
                 "2160p" -> gib in 0.7..8.0
+                "1440p" -> gib in 0.5..6.0
                 "1080p" -> gib in 0.25..5.0
                 "720p" -> gib in 0.12..2.5
                 else -> gib in 0.08..1.5
             } else when (resolution) {
                 "2160p" -> gib in 3.0..35.0
+                "1440p" -> gib in 2.0..24.0
                 "1080p" -> gib in 1.0..18.0
                 "720p" -> gib in 0.5..10.0
                 "480p" -> gib in 0.25..4.0
