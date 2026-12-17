@@ -22,7 +22,8 @@ object AppPrefs {
         val preferAtmos: Boolean = false,
         val minimumSizeGb: Int = 0,
         val preferredReleaseGroups: String = "",
-        val blockedReleaseGroups: String = ""
+        val blockedReleaseGroups: String = "",
+        val blockedKeywords: String = ""
     )
 
     val subtitleLanguages = listOf(
@@ -101,6 +102,7 @@ object AppPrefs {
     private const val KEY_PICK_MIN_SIZE = "pick_minimum_size_gb"
     private const val KEY_PICK_PREFERRED_GROUPS = "pick_preferred_release_groups"
     private const val KEY_PICK_BLOCKED_GROUPS = "pick_blocked_release_groups"
+    private const val KEY_PICK_BLOCKED_KEYWORDS = "pick_blocked_keywords"
 
     const val CAM_MODE_PREFER_NON_CAM = "prefer_non_cam"
     const val CAM_MODE_SHOW_ALL = "show_all"
@@ -370,7 +372,8 @@ object AppPrefs {
             preferAtmos = p.getBoolean(KEY_PICK_ATMOS, false),
             minimumSizeGb = p.getInt(KEY_PICK_MIN_SIZE, 0).coerceIn(0, 100),
             preferredReleaseGroups = p.getString(KEY_PICK_PREFERRED_GROUPS, "") ?: "",
-            blockedReleaseGroups = p.getString(KEY_PICK_BLOCKED_GROUPS, "") ?: ""
+            blockedReleaseGroups = p.getString(KEY_PICK_BLOCKED_GROUPS, "") ?: "",
+            blockedKeywords = p.getString(KEY_PICK_BLOCKED_KEYWORDS, "") ?: ""
         )
     }
 
@@ -390,6 +393,7 @@ object AppPrefs {
             .putInt(KEY_PICK_MIN_SIZE, rules.minimumSizeGb.coerceIn(0, 100))
             .putString(KEY_PICK_PREFERRED_GROUPS, rules.preferredReleaseGroups.take(500))
             .putString(KEY_PICK_BLOCKED_GROUPS, rules.blockedReleaseGroups.take(500))
+            .putString(KEY_PICK_BLOCKED_KEYWORDS, rules.blockedKeywords.take(500))
             .apply()
     }
 
