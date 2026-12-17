@@ -511,7 +511,32 @@ private fun TorrentTab(
             if (options.isEmpty()) {
                 Note("در منابع پاسخ‌گو نتیجه‌ای برای این عنوان پیدا نشد. می‌توانی لینک Magnet را دستی وارد کنی.")
             } else {
-                options.forEach { opt ->
+                val qualityOrder = listOf("2160p", "1440p", "1080p", "720p", "480p", "360p", "پایین", "نامشخص")
+                val groupedOptions = options.groupBy { option ->
+                    when (option.resolution) {
+                        "2160p", "1440p", "1080p", "720p", "480p", "360p", "پایین" -> option.resolution
+                        else -> "نامشخص"
+                    }
+                }
+                qualityOrder.forEach { quality ->
+                    val qualityOptions = groupedOptions[quality].orEmpty()
+                    if (qualityOptions.isNotEmpty()) {
+                        Text(
+                            text = when (quality) {
+                                "2160p" -> "4K UHD · ${qualityOptions.size} نتیجه"
+                                "1440p" -> "QHD 1440p · ${qualityOptions.size} نتیجه"
+                                "1080p" -> "Full HD 1080p · ${qualityOptions.size} نتیجه"
+                                "720p" -> "HD 720p · ${qualityOptions.size} نتیجه"
+                                "480p" -> "SD 480p · ${qualityOptions.size} نتیجه"
+                                "360p", "پایین" -> "کیفیت پایین · ${qualityOptions.size} نتیجه"
+                                else -> "کیفیت نامشخص · ${qualityOptions.size} نتیجه"
+                            },
+                            color = CinemaPrimaryLight,
+                            style = MaterialTheme.typography.titleSmall,
+                            modifier = Modifier.padding(top = 10.dp, bottom = 4.dp)
+                        )
+                    }
+                    qualityOptions.forEach { opt ->
                     GlassPanel(contentPadding = PaddingValues(start = 16.dp, end = 8.dp, top = 9.dp, bottom = 9.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                             Column(Modifier.weight(1f)) {
@@ -549,6 +574,7 @@ private fun TorrentTab(
                             })
                             GlassIconButton(Icons.Rounded.ContentCopy, "کپی لینک", { copy(ctx, "magnet", opt.magnet) })
                         }
+                    }
                     }
                 }
             }
