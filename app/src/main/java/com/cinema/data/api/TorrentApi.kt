@@ -457,11 +457,19 @@ object TorrentApi {
         val category = if (isTv) "television" else "movie"
         val slug = query.trim().replace(Regex("\\s+"), "-")
         val hosts = listOf("www.torrentfunk.com", "www.torrentfunk2.com")
+        var lastError: Exception? = null
+        var receivedSearchPage = false
         for (host in hosts) {
             val searchUrl = okhttp3.HttpUrl.Builder().scheme("https").host(host)
                 .addPathSegments("$category/torrents").addPathSegment("$slug.html")
                 .build()
-            val html = runCatching { fetchHtml(searchUrl.toString()) }.getOrNull() ?: continue
+            val html = try {
+                fetchHtml(searchUrl.toString()).also { receivedSearchPage = true }
+            } catch (error: Exception) {
+                if (error is kotlinx.coroutines.CancellationException) throw error
+                lastError = error
+                continue
+            }
             val doc = Jsoup.parse(html, searchUrl.toString())
             val rows = doc.select("table tr")
             val candidates = rows.mapNotNull { row ->
@@ -474,7 +482,13 @@ object TorrentApi {
             }.distinctBy { it.second }.take(18)
             val out = mutableListOf<TorrentOption>()
             for ((name, detailUrl, cells) in candidates) {
-                val detail = runCatching { fetchHtml(detailUrl) }.getOrNull() ?: continue
+                val detail = try {
+                    fetchHtml(detailUrl)
+                } catch (error: Exception) {
+                    if (error is kotlinx.coroutines.CancellationException) throw error
+                    lastError = error
+                    continue
+                }
                 val magnetLink = extractMagnetFromHtml(detail, name) ?: continue
                 val numbers = cells.mapNotNull { Regex("[0-9][0-9,]*").find(it)?.value?.replace(",", "")?.toIntOrNull() }
                 val seeds = numbers.getOrNull(1) ?: 0
@@ -484,6 +498,7 @@ object TorrentApi {
             }
             if (out.isNotEmpty()) return out
         }
+        if (!receivedSearchPage) lastError?.let { throw it }
         return emptyList()
     }
 
@@ -492,10 +507,18 @@ object TorrentApi {
         val category = if (isTv) "tv" else "movies"
         val slug = query.trim().replace(Regex("\\s+"), "-")
         val hosts = listOf("www.limetorrents.eu", "www.limetorrents.cc")
+        var lastError: Exception? = null
+        var receivedSearchPage = false
         for (host in hosts) {
             val searchUrl = okhttp3.HttpUrl.Builder().scheme("https").host(host)
                 .addPathSegments("search/$category").addPathSegment(slug).build()
-            val html = runCatching { fetchHtml(searchUrl.toString()) }.getOrNull() ?: continue
+            val html = try {
+                fetchHtml(searchUrl.toString()).also { receivedSearchPage = true }
+            } catch (error: Exception) {
+                if (error is kotlinx.coroutines.CancellationException) throw error
+                lastError = error
+                continue
+            }
             val doc = Jsoup.parse(html, searchUrl.toString())
             val rows = doc.select("table.table2 tbody tr, table tbody tr")
             val candidates = rows.mapNotNull { row ->
@@ -507,7 +530,13 @@ object TorrentApi {
             }.distinctBy { it.second }.take(18)
             val out = mutableListOf<TorrentOption>()
             for ((name, detailUrl, rowText) in candidates) {
-                val detail = runCatching { fetchHtml(detailUrl) }.getOrNull() ?: continue
+                val detail = try {
+                    fetchHtml(detailUrl)
+                } catch (error: Exception) {
+                    if (error is kotlinx.coroutines.CancellationException) throw error
+                    lastError = error
+                    continue
+                }
                 val magnetLink = extractMagnetFromHtml(detail, name) ?: continue
                 val nums = Regex("[0-9][0-9,]*").findAll(rowText).mapNotNull { it.value.replace(",", "").toIntOrNull() }.toList()
                 val bytes = parseHumanSize(rowText) ?: 0L
@@ -515,6 +544,7 @@ object TorrentApi {
             }
             if (out.isNotEmpty()) return out
         }
+        if (!receivedSearchPage) lastError?.let { throw it }
         return emptyList()
     }
 
@@ -806,6 +836,7 @@ object TorrentApi {
         Regex("(?i)xt=urn:btih:([a-f0-9]{40})").find(magnetLink)?.groupValues?.getOrNull(1)
 
     private fun searchYts(imdbId: String, title: String): List<TorrentOption> {
+        var lastError: Exception? = null
         for (host in YTS_MIRRORS) {
             val url = okhttp3.HttpUrl.Builder()
                 .scheme("https").host(host.removePrefix("https://"))
@@ -814,8 +845,14 @@ object TorrentApi {
                 .addQueryParameter("limit", "5")
                 .build()
             val request = Request.Builder().url(url).get().header("User-Agent", USER_AGENT).build()
-            val root = runCatching { executeJsonObject(request) }.getOrNull() ?: continue
-            val movies = root.optJSONObject("data")?.optJSONArray("movies") ?: continue
+            val root = try {
+                executeJsonObject(request)
+            } catch (error: Exception) {
+                if (error is kotlinx.coroutines.CancellationException) throw error
+                lastError = error
+                continue
+            }
+            val movies = root.optJSONObject("data")?.optJSONArray("movies") ?: JSONArray()
             val out = mutableListOf<TorrentOption>()
             for (i in 0 until movies.length()) {
                 val movie = movies.optJSONObject(i) ?: continue
@@ -841,7 +878,7 @@ object TorrentApi {
             }
             return out
         }
-        error("YTS sources unavailable")
+        throw lastError ?: IllegalStateException("YTS sources unavailable")
     }
 
     private fun executeJsonObject(request: Request): JSONObject {
