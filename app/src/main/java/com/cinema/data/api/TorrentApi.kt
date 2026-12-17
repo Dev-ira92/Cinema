@@ -137,6 +137,8 @@ object TorrentApi {
             .filter { option ->
                 !(pickRules.camReleaseMode == AppPrefs.CAM_MODE_EXCLUDE && option.warnings.any { it.contains("پرده‌ای") }) &&
                     (pickRules.maximumSizeGb <= 0 || option.sizeBytes <= 0L || option.sizeBytes <= pickRules.maximumSizeGb.toLong() * 1024L * 1024L * 1024L) &&
+                    (pickRules.minimumSizeGb <= 0 || option.sizeBytes <= 0L || option.sizeBytes >= pickRules.minimumSizeGb.toLong() * 1024L * 1024L * 1024L) &&
+                    (pickRules.blockedReleaseGroups.split(Regex("[,;\n]" )).map { it.trim() }.filter { it.isNotEmpty() }.none { it.equals(option.releaseGroup, ignoreCase = true) }) &&
                     (pickRules.hdrMode != AppPrefs.HDR_MODE_REQUIRE_HDR || option.hdr.isNotBlank()) &&
                     (pickRules.hdrMode != AppPrefs.HDR_MODE_REQUIRE_DV || option.hdr == "Dolby Vision")
             }
@@ -636,7 +638,7 @@ object TorrentApi {
             Regex("\\b(DOLBY[ ._-]?ATMOS|ATMOS)\\b").containsMatchIn(text) -> "Dolby Atmos"
             else -> ""
         }
-        val group = Regex("-([A-Z0-9][A-Z0-9._-]{1,24})$").find(name.trim())?.groupValues?.getOrNull(1).orEmpty()
+        val group = Regex("-([A-Z0-9][A-Z0-9._-]{1,24})$", RegexOption.IGNORE_CASE).find(name.trim())?.groupValues?.getOrNull(1).orEmpty()
         val warnings = mutableListOf<String>()
         val camLike = Regex("\\b(CAM|HDCAM|HDTS|TS|TELESYNC|TELECINE|WORKPRINT)\\b").containsMatchIn(text)
         if (camLike) warnings += "نسخه پرده‌ای/کیفیت نامطمئن"
@@ -681,6 +683,8 @@ object TorrentApi {
             AppPrefs.HDR_MODE_ANY, AppPrefs.HDR_MODE_REQUIRE_HDR, AppPrefs.HDR_MODE_REQUIRE_DV -> Unit
         }
         if (rules.preferAtmos && audioFormat == "Dolby Atmos") score += 12
+        val preferredGroups = rules.preferredReleaseGroups.split(Regex("[,;\n]")).map { it.trim() }.filter { it.isNotEmpty() }
+        if (group.isNotBlank() && preferredGroups.any { it.equals(group, ignoreCase = true) }) score += 18
         // Strict HDR modes are filtered after merging; preference modes only affect ranking.
         // A preferred resolution changes ranking, never removes other quality levels.
         when (rules.preferredResolution) {
