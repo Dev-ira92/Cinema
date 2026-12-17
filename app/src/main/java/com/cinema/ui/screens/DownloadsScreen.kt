@@ -1,5 +1,6 @@
 package com.cinema.ui.screens
 
+import android.app.DownloadManager
 import android.widget.Toast
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -48,10 +49,63 @@ import com.cinema.ui.theme.CinemaPrimaryLight
 import com.cinema.ui.theme.CinemaRed
 import com.cinema.ui.theme.CinemaText
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+
+private data class SystemDownloadTask(
+    val id: Long,
+    val title: String,
+    val statusLabel: String,
+    val downloadedBytes: Long,
+    val totalBytes: Long,
+    val complete: Boolean,
+    val failed: Boolean
+)
+
+private fun querySystemDownloads(context: android.content.Context): List<SystemDownloadTask> {
+    val manager = context.getSystemService(android.content.Context.DOWNLOAD_SERVICE) as DownloadManager
+    val result = mutableListOf<SystemDownloadTask>()
+    val query = DownloadManager.Query().setFilterByStatus(
+        DownloadManager.STATUS_PENDING or DownloadManager.STATUS_RUNNING or
+            DownloadManager.STATUS_PAUSED or DownloadManager.STATUS_FAILED or
+            DownloadManager.STATUS_SUCCESSFUL
+    )
+    runCatching {
+        manager.query(query)?.use { cursor ->
+            val idCol = cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_ID)
+            val titleCol = cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_TITLE)
+            val statusCol = cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS)
+            val reasonCol = cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_REASON)
+            val downloadedCol = cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR)
+            val totalCol = cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_TOTAL_SIZE_BYTES)
+            while (cursor.moveToNext()) {
+                val status = cursor.getInt(statusCol)
+                val reason = cursor.getInt(reasonCol)
+                val label = when (status) {
+                    DownloadManager.STATUS_PENDING -> "در صف دانلود"
+                    DownloadManager.STATUS_RUNNING -> "در حال دانلود"
+                    DownloadManager.STATUS_PAUSED -> "مکث‌شده توسط اندروید"
+                    DownloadManager.STATUS_FAILED -> "دانلود ناموفق · کد $reason"
+                    DownloadManager.STATUS_SUCCESSFUL -> "تکمیل‌شده"
+                    else -> "نامشخص"
+                }
+                result += SystemDownloadTask(
+                    id = cursor.getLong(idCol),
+                    title = cursor.getString(titleCol).orEmpty().ifBlank { "فایل بدون نام" },
+                    statusLabel = label,
+                    downloadedBytes = cursor.getLong(downloadedCol).coerceAtLeast(0L),
+                    totalBytes = cursor.getLong(totalCol).coerceAtLeast(0L),
+                    complete = status == DownloadManager.STATUS_SUCCESSFUL,
+                    failed = status == DownloadManager.STATUS_FAILED
+                )
+            }
+        }
+    }
+    return result
+}
 
 /** Downloaded movies: the running download on top, then the finished files (tap to play, bin to delete). */
 @Composable
@@ -63,6 +117,22 @@ fun DownloadsScreen(onPlay: (uri: String, title: String) -> Unit) {
     var files by remember { mutableStateOf<List<DownloadedFile>?>(null) }
     var confirmAll by remember { mutableStateOf(false) }
     var confirmOne by remember { mutableStateOf<DownloadedFile?>(null) }
+    var systemDownloads by remember { mutableStateOf<List<SystemDownloadTask>>(emptyList()) }
+    var completedSystemIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
+
+    // Android DownloadManager runs independently of the app; refresh its live status while this page is visible.
+    LaunchedEffect(Unit) {
+        while (true) {
+            val tasks = withContext(Dispatchers.IO) { querySystemDownloads(context) }
+            val newlyCompleted = tasks.filter { it.complete }.map { it.id }.toSet() - completedSystemIds
+            if (newlyCompleted.isNotEmpty()) {
+                completedSystemIds = completedSystemIds + newlyCompleted
+                refresh++
+            }
+            systemDownloads = tasks.filterNot { it.complete }
+            delay(1200)
+        }
+    }
 
     // Reload the list when something changed, and again when the running download finishes.
     LaunchedEffect(refresh, progress?.finished) {
@@ -128,6 +198,47 @@ fun DownloadsScreen(onPlay: (uri: String, title: String) -> Unit) {
                                 contentDescription = if (p.finished || p.error != null) "بستن" else "لغو دانلود",
                                 visualSize = 36.dp, iconSize = 18.dp, level = GlassLevel.Subtle,
                                 onClick = { if (p.finished || p.error != null) HlsDownloader.clear() else HlsDownloader.cancel() }
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (systemDownloads.isNotEmpty()) {
+                item(key = "system_downloads_header") {
+                    Text("دانلودهای مستقیم اندروید", color = CinemaText, style = MaterialTheme.typography.titleMedium)
+                }
+                items(systemDownloads, key = { "system_${it.id}" }) { task ->
+                    GlassPanel(level = GlassLevel.Subtle) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                                Text(task.title, color = CinemaText, style = MaterialTheme.typography.titleSmall,
+                                    maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                Text(task.statusLabel, color = if (task.failed) CinemaRed else CinemaHint,
+                                    style = MaterialTheme.typography.bodySmall)
+                                if (task.totalBytes > 0L && !task.complete) {
+                                    LinearProgressIndicator(
+                                        progress = { (task.downloadedBytes.toFloat() / task.totalBytes).coerceIn(0f, 1f) },
+                                        modifier = Modifier.fillMaxWidth(), color = CinemaPrimaryLight
+                                    )
+                                    Text("${(task.downloadedBytes * 100 / task.totalBytes).coerceIn(0, 100)}٪ · " +
+                                        "${DownloadsStorage.formatSize(task.downloadedBytes)} از ${DownloadsStorage.formatSize(task.totalBytes)}",
+                                        color = CinemaHint, style = MaterialTheme.typography.bodySmall)
+                                } else if (task.totalBytes > 0L && task.complete) {
+                                    Text(DownloadsStorage.formatSize(task.totalBytes), color = CinemaHint,
+                                        style = MaterialTheme.typography.bodySmall)
+                                }
+                            }
+                            GlassIconButton(
+                                icon = Icons.Rounded.Close,
+                                contentDescription = if (task.complete || task.failed) "حذف از فهرست دانلود اندروید" else "لغو دانلود",
+                                visualSize = 36.dp, iconSize = 18.dp, level = GlassLevel.Subtle,
+                                onClick = {
+                                    runCatching {
+                                        (context.getSystemService(android.content.Context.DOWNLOAD_SERVICE) as DownloadManager).remove(task.id)
+                                    }
+                                    systemDownloads = systemDownloads.filterNot { it.id == task.id }
+                                }
                             )
                         }
                     }
