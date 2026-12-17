@@ -19,7 +19,10 @@ object AppPrefs {
         val preferredAudioLanguage: String = "any",
         val preferredSubtitleLanguage: String = "any",
         val hdrMode: String = HDR_MODE_PREFER_HDR,
-        val preferAtmos: Boolean = false
+        val preferAtmos: Boolean = false,
+        val minimumSizeGb: Int = 0,
+        val preferredReleaseGroups: String = "",
+        val blockedReleaseGroups: String = ""
     )
 
     val subtitleLanguages = listOf(
@@ -95,6 +98,9 @@ object AppPrefs {
     const val HDR_MODE_REQUIRE_DV = "require_dv"
     private const val KEY_PICK_HDR_MODE = "pick_hdr_mode"
     private const val KEY_PICK_ATMOS = "pick_prefer_atmos"
+    private const val KEY_PICK_MIN_SIZE = "pick_minimum_size_gb"
+    private const val KEY_PICK_PREFERRED_GROUPS = "pick_preferred_release_groups"
+    private const val KEY_PICK_BLOCKED_GROUPS = "pick_blocked_release_groups"
 
     const val CAM_MODE_PREFER_NON_CAM = "prefer_non_cam"
     const val CAM_MODE_SHOW_ALL = "show_all"
@@ -361,7 +367,10 @@ object AppPrefs {
             hdrMode = p.getString(KEY_PICK_HDR_MODE, HDR_MODE_PREFER_HDR)
                 ?.takeIf { it in setOf(HDR_MODE_ANY, HDR_MODE_PREFER_HDR, HDR_MODE_PREFER_DV, HDR_MODE_REQUIRE_HDR, HDR_MODE_REQUIRE_DV) }
                 ?: HDR_MODE_PREFER_HDR,
-            preferAtmos = p.getBoolean(KEY_PICK_ATMOS, false)
+            preferAtmos = p.getBoolean(KEY_PICK_ATMOS, false),
+            minimumSizeGb = p.getInt(KEY_PICK_MIN_SIZE, 0).coerceIn(0, 100),
+            preferredReleaseGroups = p.getString(KEY_PICK_PREFERRED_GROUPS, "") ?: "",
+            blockedReleaseGroups = p.getString(KEY_PICK_BLOCKED_GROUPS, "") ?: ""
         )
     }
 
@@ -378,6 +387,9 @@ object AppPrefs {
             .putString(KEY_PICK_SUBTITLE_LANGUAGE, rules.preferredSubtitleLanguage.takeIf { it in PICK_LANGUAGE_CODES } ?: "any")
             .putString(KEY_PICK_HDR_MODE, rules.hdrMode.takeIf { it in setOf(HDR_MODE_ANY, HDR_MODE_PREFER_HDR, HDR_MODE_PREFER_DV, HDR_MODE_REQUIRE_HDR, HDR_MODE_REQUIRE_DV) } ?: HDR_MODE_PREFER_HDR)
             .putBoolean(KEY_PICK_ATMOS, rules.preferAtmos)
+            .putInt(KEY_PICK_MIN_SIZE, rules.minimumSizeGb.coerceIn(0, 100))
+            .putString(KEY_PICK_PREFERRED_GROUPS, rules.preferredReleaseGroups.take(500))
+            .putString(KEY_PICK_BLOCKED_GROUPS, rules.blockedReleaseGroups.take(500))
             .apply()
     }
 
