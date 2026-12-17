@@ -92,15 +92,14 @@ object TsdbApi {
         }
     }
 
-    /** Ranks by closeness to the playing release name, preferring non-HI and srt. */
-    private fun rank(items: List<Item>, release: String): List<Item> {
-        val words = release.lowercase().split(Regex("[^a-z0-9]+")).filter { it.length > 2 }.toSet()
-        fun score(i: Item): Int {
-            val n = i.name.lowercase().split(Regex("[^a-z0-9]+")).toSet()
-            return words.count { it in n } * 3 + (if (i.format == "srt") 1 else 0)
-        }
-        return items.sortedByDescending { score(it) }
-    }
+    /** Ranks by title and exact episode, rejecting files explicitly tagged for another episode. */
+    private fun rank(
+        items: List<Item>, release: String, season: Int?, episode: Int?
+    ): List<Item> = items
+        .map { item -> item to SubtitleMatcher.score(item.name, release, season, episode, item.format) }
+        .filter { (_, score) -> score != Int.MIN_VALUE }
+        .sortedByDescending { (_, score) -> score }
+        .map { (item, _) -> item }
 
     private fun cacheFile(context: Context, key: String): File {
         val dir = File(context.cacheDir, "subs").apply { mkdirs() }
@@ -149,7 +148,7 @@ object TsdbApi {
 
             suspend fun load(l: String, translateTo: String?): List<TsdbSubtitle> {
                 val body = get(searchUrl(tmdbId, season, episode, l)) ?: return emptyList()
-                val ranked = rank(parseItems(body), release).take(4)
+                val ranked = rank(parseItems(body), release, season, episode).take(4)
                 val res = mutableListOf<TsdbSubtitle>()
                 for (item in ranked) {
                     if (res.size >= maxFiles) break
@@ -171,7 +170,7 @@ object TsdbApi {
             if (lang.isNotBlank() && lang != "en" && out.isEmpty()) {
                 // No file in the wanted language: translate the English one live while the film plays.
                 val body = get(searchUrl(tmdbId, season, episode, "en"))
-                val ranked = if (body != null) rank(parseItems(body), release).take(4) else emptyList()
+                val ranked = if (body != null) rank(parseItems(body), release, season, episode).take(4) else emptyList()
                 for (item in ranked) {
                     val tFile = cacheFile(context, "$tmdbId-$season-$episode-en-$lang-${item.name}")
                     if (tFile.exists() && tFile.length() > 0L) {                 // translated earlier: instant

@@ -21,7 +21,9 @@ object WyzieApi {
         .readTimeout(8, TimeUnit.SECONDS)
         .build()
 
-    suspend fun search(tmdbId: String, season: Int?, episode: Int?, language: String): List<SubtitleFile> =
+    suspend fun search(
+        tmdbId: String, season: Int?, episode: Int?, language: String, releaseTitle: String = ""
+    ): List<SubtitleFile> =
         withContext(Dispatchers.IO) {
             runCatching {
                 val b = "https://sub.wyzie.ru/search".toHttpUrl().newBuilder()
@@ -47,6 +49,10 @@ object WyzieApi {
                             format = o.optString("format").ifBlank { "srt" }.lowercase()
                         )
                     }
+                        .map { file -> file to SubtitleMatcher.score(file.label, releaseTitle, season, episode, file.format) }
+                        .filter { (_, score) -> score != Int.MIN_VALUE }
+                        .sortedByDescending { (_, score) -> score }
+                        .map { (file, _) -> file }
                 }
             }.getOrDefault(emptyList())
         }
