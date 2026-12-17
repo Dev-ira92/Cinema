@@ -393,6 +393,9 @@ private fun PlayerContent(
     var showSubtitleReportDialog by remember { mutableStateOf(false) }
     var menuOpen        by remember { mutableStateOf(false) }   // the hamburger menu with the secondary actions
     var tracksTab       by remember { mutableIntStateOf(2) }    // 0 quality, 1 audio, 2 subtitles
+    var preferredSubtitleLanguage by remember { mutableStateOf(AppPrefs.subtitleLang(context)) }
+    // Offset applies to the app-rendered live-translation track; positive values delay it.
+    var liveSubtitleDelayMs by remember { mutableIntStateOf(0) }
     var repeatOn        by remember { mutableStateOf(false) }
     var showGoTo        by remember { mutableStateOf(false) }
     var resizeIdx       by remember { mutableIntStateOf(0) }   // 0 fit, 1 fill, 2 zoom
@@ -1304,6 +1307,39 @@ private fun PlayerContent(
                         if (tracksTab == 2) Column(Modifier.fillMaxWidth()) {
                             Text("زیرنویس", color = CinemaText, style = MaterialTheme.typography.titleMedium,
                                 modifier = Modifier.padding(bottom = 8.dp))
+
+                            Text("زبان ترجیحی", color = CinemaMuted, style = MaterialTheme.typography.bodySmall)
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                listOf("fa" to "فارسی", "en" to "English", "" to "بدون ترجیح").forEach { (code, name) ->
+                                    GlassChip(
+                                        name,
+                                        preferredSubtitleLanguage == code,
+                                        {
+                                            preferredSubtitleLanguage = code
+                                            AppPrefs.setSubtitleLang(context, code)
+                                            exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters.buildUpon()
+                                                .setPreferredTextLanguage(code.takeIf { it.isNotBlank() })
+                                                .setSelectUndeterminedTextLanguage(code.isBlank())
+                                                .build()
+                                        }
+                                    )
+                                }
+                            }
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                "تأخیر ترجمه زنده: ${if (liveSubtitleDelayMs > 0) "+" else ""}${liveSubtitleDelayMs} ms",
+                                color = CinemaMuted,
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                listOf(-1000, -500, 0, 500, 1000).forEach { offset ->
+                                    GlassChip(
+                                        when (offset) { -1000 -> "-1s"; -500 -> "-0.5s"; 0 -> "صفر"; 500 -> "+0.5s"; else -> "+1s" },
+                                        liveSubtitleDelayMs == offset,
+                                        { liveSubtitleDelayMs = offset }
+                                    )
+                                }
+                            }
                             liveTranslation?.let { lt ->
                                 val pct by lt.progress.collectAsState()
                                 GlassOptionRow(
@@ -1495,7 +1531,8 @@ private fun PlayerContent(
             val textTrackSelected = remember(tracksTick) {
                 exoPlayer.currentTracks.groups.any { it.type == C.TRACK_TYPE_TEXT && it.isSelected }
             }
-            val line = if (liveEnabled && !textTrackSelected) live.textAt(livePos) else null
+            val translatedSubtitlePosition = (livePos - liveSubtitleDelayMs.toLong()).coerceAtLeast(0L)
+            val line = if (liveEnabled && !textTrackSelected) live.textAt(translatedSubtitlePosition) else null
             if (!line.isNullOrBlank()) {
                 Box(
                     modifier = Modifier
