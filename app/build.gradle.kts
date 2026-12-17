@@ -77,6 +77,7 @@ dependencies {
     implementation(libs.retrofit.gson)
     implementation(libs.okhttp)
     implementation(libs.gson)
+    implementation("org.jsoup:jsoup:1.17.2")
 
     implementation(libs.coroutines.android)
     implementation(libs.coil.compose)
