@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.runtime.getValue
@@ -81,6 +82,7 @@ private const val ROUTE_SETTINGS = "settings"
 private const val ROUTE_ACCOUNT  = "account"
 private const val ROUTE_DOWNLOADS = "downloads"
 private const val ROUTE_HISTORY  = "history"
+private const val ROUTE_CALENDAR = "series_calendar"
 private const val ROUTE_BROWSE   = "browse?kind={kind}&tv={tv}&id={id}&min={min}&name={name}"
 private const val ROUTE_COLLECTION = "collection?id={id}&name={name}"
 private const val ROUTE_DETAIL   =
@@ -114,14 +116,15 @@ fun CinemaNavigation() {
     val navController = rememberNavController()
     val context = androidx.compose.ui.platform.LocalContext.current
 
-    // Bottom bar on the three top-level pages: Home, Downloads, History.
+    // Bottom bar on the main pages: Home, Downloads, History and Series Calendar.
     val backStack by navController.currentBackStackEntryAsState()
     val currentRoute = backStack?.destination?.route
     val barItems = remember {
         listOf(
             BottomBarItem(ROUTE_HOME, "خانه", Icons.Rounded.Home),
             BottomBarItem(ROUTE_DOWNLOADS, "دانلودها", Icons.Rounded.Download),
-            BottomBarItem(ROUTE_HISTORY, "سابقه", Icons.Rounded.History)
+            BottomBarItem(ROUTE_HISTORY, "سابقه", Icons.Rounded.History),
+            BottomBarItem(ROUTE_CALENDAR, "تقویم", Icons.Rounded.CalendarMonth)
         )
     }
     val showBar = barItems.any { it.route == currentRoute }
@@ -220,6 +223,13 @@ fun CinemaNavigation() {
         // History (what was played)
         composable(ROUTE_HISTORY) {
             com.cinema.ui.screens.HistoryScreen(
+                onMediaClick = { item -> navController.navigate(detailRoute(item)) }
+            )
+        }
+
+        // Series release calendar
+        composable(ROUTE_CALENDAR) {
+            com.cinema.ui.screens.SeriesCalendarScreen(
                 onMediaClick = { item -> navController.navigate(detailRoute(item)) }
             )
         }
