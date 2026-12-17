@@ -14,6 +14,7 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
+import org.jsoup.Jsoup
 import org.xmlpull.v1.XmlPullParser
 import java.io.StringReader
 import java.util.Locale
@@ -102,8 +103,8 @@ object TorrentApi {
         val query = buildQuery(title, year, isTv, season, episode)
         if (query.isBlank()) return@coroutineScope TorrentSearchResponse(emptyList(), emptyList())
 
-        val enabled = enabledProviders ?: setOf("knaben", "torrentscsv", "thepiratebay", "nyaa", "yts", "subsplease", "bitsearch", "eztv", "unit3d", "jackett", "prowlarr")
-        val order = providerOrder ?: listOf("knaben", "torrentscsv", "thepiratebay", "nyaa", "yts", "subsplease", "bitsearch", "eztv", "unit3d", "jackett", "prowlarr")
+        val enabled = enabledProviders ?: setOf("knaben", "torrentscsv", "thepiratebay", "nyaa", "yts", "subsplease", "bitsearch", "eztv", "torrentfunk", "limetorrents", "unit3d", "jackett", "prowlarr")
+        val order = providerOrder ?: listOf("knaben", "torrentscsv", "thepiratebay", "nyaa", "yts", "subsplease", "bitsearch", "eztv", "torrentfunk", "limetorrents", "unit3d", "jackett", "prowlarr")
         val jobs = mutableListOf<kotlinx.coroutines.Deferred<Triple<Boolean, List<TorrentOption>, String>>>()
         order.forEach { provider ->
             if (provider !in enabled) return@forEach
@@ -116,6 +117,8 @@ object TorrentApi {
                 "subsplease" -> if (isTv) jobs += async(Dispatchers.IO) { sourceResult("SubsPlease") { searchSubsPlease(query) } }
                 "bitsearch" -> jobs += async(Dispatchers.IO) { sourceResult("BitSearch") { searchBitSearch(query, isTv) } }
                 "eztv" -> if (isTv && !imdbId.isNullOrBlank()) jobs += async(Dispatchers.IO) { sourceResult("EZTV") { searchEztv(imdbId) } }
+                "torrentfunk" -> jobs += async(Dispatchers.IO) { sourceResult("TorrentFunk") { searchTorrentFunk(query, isTv) } }
+                "limetorrents" -> jobs += async(Dispatchers.IO) { sourceResult("LimeTorrents") { searchLimeTorrents(query, isTv) } }
                 "unit3d" -> if (!unit3dUrl.isNullOrBlank() && !unit3dToken.isNullOrBlank()) {
                     jobs += async(Dispatchers.IO) { sourceResult("UNIT3D") { searchUnit3d(unit3dUrl, unit3dToken, query, imdbId) } }
                 }
@@ -156,6 +159,8 @@ object TorrentApi {
                         "SubsPlease" -> "subsplease"
                         "BitSearch" -> "bitsearch"
                         "EZTV" -> "eztv"
+                        "TorrentFunk" -> "torrentfunk"
+                        "LimeTorrents" -> "limetorrents"
                         "UNIT3D" -> "unit3d"
                         "Jackett" -> "jackett"
                         "Prowlarr" -> "prowlarr"
@@ -334,6 +339,105 @@ object TorrentApi {
                 item.optInt("peers", item.optInt("leechers")), bytes, link)
         }
         return out
+    }
+
+    /**
+     * TorrentFunk public HTML index. The index page exposes release details; each detail
+     * page is inspected for a magnet URI or a valid BitTorrent info-hash.
+     */
+    private fun searchTorrentFunk(query: String, isTv: Boolean): List<TorrentOption> {
+        val category = if (isTv) "television" else "movie"
+        val slug = query.trim().replace(Regex("\\s+"), "-")
+        val hosts = listOf("www.torrentfunk.com", "www.torrentfunk2.com")
+        for (host in hosts) {
+            val searchUrl = okhttp3.HttpUrl.Builder().scheme("https").host(host)
+                .addPathSegments("$category/torrents").addPathSegment("$slug.html")
+                .build()
+            val html = runCatching { fetchHtml(searchUrl.toString()) }.getOrNull() ?: continue
+            val doc = Jsoup.parse(html, searchUrl.toString())
+            val rows = doc.select("table tr")
+            val candidates = rows.mapNotNull { row ->
+                val anchor = row.selectFirst("a[href]") ?: return@mapNotNull null
+                val name = anchor.text().trim()
+                val href = anchor.absUrl("href")
+                if (name.isBlank() || href.isBlank() || href.contains("/category/")) return@mapNotNull null
+                val cells = row.select("td").map { it.text().trim() }
+                Triple(name, href, cells)
+            }.distinctBy { it.second }.take(18)
+            val out = mutableListOf<TorrentOption>()
+            for ((name, detailUrl, cells) in candidates) {
+                val detail = runCatching { fetchHtml(detailUrl) }.getOrNull() ?: continue
+                val magnetLink = extractMagnetFromHtml(detail, name) ?: continue
+                val numbers = cells.mapNotNull { Regex("[0-9][0-9,]*").find(it)?.value?.replace(",", "")?.toIntOrNull() }
+                val seeds = numbers.getOrNull(1) ?: 0
+                val leechers = numbers.getOrNull(2) ?: 0
+                val bytes = cells.firstNotNullOfOrNull { parseHumanSize(it) } ?: 0L
+                out += option(name, "TorrentFunk", seeds, leechers, bytes, magnetLink)
+            }
+            if (out.isNotEmpty()) return out
+        }
+        return emptyList()
+    }
+
+    /** LimeTorrents public HTML index. Magnet links are resolved from release detail pages. */
+    private fun searchLimeTorrents(query: String, isTv: Boolean): List<TorrentOption> {
+        val category = if (isTv) "tv" else "movies"
+        val slug = query.trim().replace(Regex("\\s+"), "-")
+        val hosts = listOf("www.limetorrents.eu", "www.limetorrents.cc")
+        for (host in hosts) {
+            val searchUrl = okhttp3.HttpUrl.Builder().scheme("https").host(host)
+                .addPathSegments("search/$category").addPathSegment(slug).build()
+            val html = runCatching { fetchHtml(searchUrl.toString()) }.getOrNull() ?: continue
+            val doc = Jsoup.parse(html, searchUrl.toString())
+            val rows = doc.select("table.table2 tbody tr, table tbody tr")
+            val candidates = rows.mapNotNull { row ->
+                val anchor = row.selectFirst(".tt-name a[href], a[href$='.html']") ?: return@mapNotNull null
+                val name = anchor.text().trim().ifBlank { anchor.attr("title").trim() }
+                val href = anchor.absUrl("href")
+                if (name.isBlank() || href.isBlank()) return@mapNotNull null
+                Triple(name, href, row.text())
+            }.distinctBy { it.second }.take(18)
+            val out = mutableListOf<TorrentOption>()
+            for ((name, detailUrl, rowText) in candidates) {
+                val detail = runCatching { fetchHtml(detailUrl) }.getOrNull() ?: continue
+                val magnetLink = extractMagnetFromHtml(detail, name) ?: continue
+                val nums = Regex("[0-9][0-9,]*").findAll(rowText).mapNotNull { it.value.replace(",", "").toIntOrNull() }.toList()
+                val bytes = parseHumanSize(rowText) ?: 0L
+                out += option(name, "LimeTorrents", nums.getOrNull(1) ?: 0, nums.getOrNull(2) ?: 0, bytes, magnetLink)
+            }
+            if (out.isNotEmpty()) return out
+        }
+        return emptyList()
+    }
+
+    private fun fetchHtml(url: String): String {
+        val request = Request.Builder().url(url).get()
+            .header("Accept", "text/html,application/xhtml+xml")
+            .header("User-Agent", USER_AGENT).build()
+        client.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) error("HTTP ${response.code}")
+            return response.body?.string().orEmpty()
+        }
+    }
+
+    private fun extractMagnetFromHtml(html: String, displayName: String): String? {
+        val doc = Jsoup.parse(html)
+        doc.select("a[href^=magnet:]").firstOrNull()?.attr("href")?.let { return it }
+        val hash = Regex("(?i)(?:btih:|info[_-]?hash[\\\"' :=]+)([a-f0-9]{40})")
+            .find(html)?.groupValues?.getOrNull(1)
+        return hash?.let { magnet(it, displayName) }
+    }
+
+    private fun parseHumanSize(value: String): Long? {
+        val match = Regex("(?i)([0-9]+(?:\\.[0-9]+)?)\\s*(TB|GB|MB|KB)").find(value) ?: return null
+        val amount = match.groupValues[1].toDoubleOrNull() ?: return null
+        val multiplier = when (match.groupValues[2].uppercase(Locale.ROOT)) {
+            "TB" -> 1024.0 * 1024 * 1024 * 1024
+            "GB" -> 1024.0 * 1024 * 1024
+            "MB" -> 1024.0 * 1024
+            else -> 1024.0
+        }
+        return (amount * multiplier).toLong()
     }
 
     /** Nyaa's public RSS search feed. Swarm counts and info-hash are supplied by the feed. */
