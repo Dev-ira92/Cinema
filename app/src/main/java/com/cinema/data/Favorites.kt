@@ -38,6 +38,17 @@ object Favorites {
     fun toggle(context: Context, item: MediaItem): Boolean {
         val saved = !contains(item)
         items = if (saved) listOf(item) + items else items.filterNot { it.key == item.key }
+        persist(context)
+        return saved
+    }
+
+    /** Removes every saved title from the local library. */
+    fun clear(context: Context) {
+        items = emptyList()
+        persist(context)
+    }
+
+    private fun persist(context: Context) {
         runCatching {
             val arr = JSONArray()
             items.forEach { e ->
@@ -49,6 +60,5 @@ object Favorites {
             }
             context.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit().putString(KEY, arr.toString()).apply()
         }
-        return saved
     }
 }
