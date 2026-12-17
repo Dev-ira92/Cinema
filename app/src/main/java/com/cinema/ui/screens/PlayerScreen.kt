@@ -379,6 +379,8 @@ private fun PlayerContent(
     var isLocked        by remember { mutableStateOf(false) }
     var showSpeedMenu   by remember { mutableStateOf(false) }
     var showTracksMenu  by remember { mutableStateOf(false) }
+    var selectedSubtitleReportLabel by remember { mutableStateOf("") }
+    var showSubtitleReportDialog by remember { mutableStateOf(false) }
     var menuOpen        by remember { mutableStateOf(false) }   // the hamburger menu with the secondary actions
     var tracksTab       by remember { mutableIntStateOf(2) }    // 0 quality, 1 audio, 2 subtitles
     var repeatOn        by remember { mutableStateOf(false) }
@@ -1301,6 +1303,7 @@ private fun PlayerContent(
                                                 label = label(g.getTrackFormat(i), n - 1, "Subtitle"),
                                                 selected = !textOff && g.isTrackSelected(i),
                                                 onClick = {
+                                                    selectedSubtitleReportLabel = label(g.getTrackFormat(i), n - 1, "Subtitle")
                                                     exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters.buildUpon()
                                                         .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
                                                         .setOverrideForType(TrackSelectionOverride(g.mediaTrackGroup, i))
@@ -1314,10 +1317,50 @@ private fun PlayerContent(
                                 if (n == 0) Text("زیرنویسی در این ویدیو پیدا نشد", color = CinemaMuted,
                                     style = MaterialTheme.typography.bodySmall)
                             }
+                            Spacer(Modifier.height(8.dp))
+                            TextButton(
+                                onClick = { showSubtitleReportDialog = true },
+                                enabled = selectedSubtitleReportLabel.isNotBlank()
+                            ) {
+                                Text("گزارش زیرنویس نامناسب", color = if (selectedSubtitleReportLabel.isNotBlank()) CinemaPrimaryLight else CinemaMuted)
+                            }
                         }
                     }
                 }
             }
+        }
+
+        if (showSubtitleReportDialog) {
+            AlertDialog(
+                onDismissRequest = { showSubtitleReportDialog = false },
+                title = { Text("گزارش مشکل زیرنویس", color = CinemaText) },
+                text = { Text("مشکل زیرنویس «$selectedSubtitleReportLabel» چیست؟ گزارش فقط پس از انتخاب برنامه ارسال و توسط خودت تأیید می‌شود.", color = CinemaMuted) },
+                confirmButton = {
+                    Column {
+                        listOf(
+                            "زبان زیرنویس اشتباه است",
+                            "زیرنویس با فیلم هماهنگ نیست",
+                            "زیرنویس مربوط به فیلم یا قسمت دیگری است",
+                            "زیرنویس ناقص یا خراب است"
+                        ).forEach { reason ->
+                            TextButton(onClick = {
+                                val report = "گزارش زیرنویس در Cinema\nعنوان محتوا: $title\nزیرنویس: $selectedSubtitleReportLabel\nمشکل: $reason"
+                                val send = Intent(Intent.ACTION_SEND).apply {
+                                    type = "text/plain"
+                                    putExtra(Intent.EXTRA_SUBJECT, "گزارش زیرنویس Cinema")
+                                    putExtra(Intent.EXTRA_TEXT, report)
+                                }
+                                runCatching { context.startActivity(Intent.createChooser(send, "ارسال گزارش زیرنویس")) }
+                                showSubtitleReportDialog = false
+                            }) { Text(reason, color = CinemaPrimaryLight) }
+                        }
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showSubtitleReportDialog = false }) { Text("انصراف") }
+                },
+                containerColor = Color(0xFF1B1B26)
+            )
         }
 
         // ── Error ─────────────────────────────────────────────────────────
