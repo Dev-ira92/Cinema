@@ -1965,15 +1965,24 @@ private fun CompatWebPlayer(
                     }
                     wv.setBackgroundColor(android.graphics.Color.BLACK)
                     if (interactive) {
-                        wv.addJavascriptInterface(object {
+                        val progressBridge = object {
                             @JavascriptInterface
-                            fun onVidLinkProgress(positionSeconds: Double, durationSeconds: Double) {
+                            fun onVidLinkProgress(positionSeconds: Double, durationSeconds: Double) =
+                                reportProgress(positionSeconds, durationSeconds)
+
+                            @JavascriptInterface
+                            fun onVidSrcProgress(positionSeconds: Double, durationSeconds: Double) =
+                                reportProgress(positionSeconds, durationSeconds)
+
+                            private fun reportProgress(positionSeconds: Double, durationSeconds: Double) {
                                 if (!positionSeconds.isFinite() || !durationSeconds.isFinite()) return
                                 val positionMs = (positionSeconds * 1000.0).toLong().coerceAtLeast(0L)
                                 val durationMs = (durationSeconds * 1000.0).toLong().coerceAtLeast(0L)
                                 if (durationMs > 0L) onProgress(positionMs, durationMs)
                             }
-                        }, "CinemaVidLink")
+                        }
+                        wv.addJavascriptInterface(progressBridge, "CinemaVidLink")
+                        wv.addJavascriptInterface(progressBridge, "CinemaVidSrc")
                     }
                     wv.webChromeClient = object : WebChromeClient() {
                         override fun onShowCustomView(view: View?, callback: CustomViewCallback?) {
@@ -2026,7 +2035,19 @@ private fun CompatWebPlayer(
                         }
                     }
                     web.value = wv
-                    wv.loadUrl(url)
+                    if (Server2.isVidSrc(url)) {
+                        // VidSrc reports PLAYER_EVENT to the parent window. Host it in a same-origin
+                        // wrapper iframe so Android WebView can safely receive progress events.
+                        val resumeMs = com.cinema.data.WatchProgress.resumePosition(ctx, url) ?: 0L
+                        val embedUrl = if (resumeMs >= 30_000L) {
+                            Uri.parse(url).buildUpon().appendQueryParameter("startAt", (resumeMs / 1000L).toString()).build().toString()
+                        } else url
+                        val iframeUrl = embedUrl.replace("&", "&amp;").replace("\"", "&quot;")
+                        val html = """<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1"><style>html,body{margin:0;width:100%;height:100%;background:#000;overflow:hidden}iframe{border:0;width:100%;height:100%;}</style></head><body><iframe id="vidsrc-player" src="$iframeUrl" allow="autoplay; fullscreen; picture-in-picture; encrypted-media" allowfullscreen referrerpolicy="origin"></iframe><script>(function(){var f=document.getElementById('vidsrc-player');window.addEventListener('message',function(e){if(e.origin!=='https://vidsrc.sh'||e.source!==f.contentWindow)return;var m=e.data;if(!m||m.type!=='PLAYER_EVENT'||!m.data)return;var p=m.data.player_progress,d=m.data.player_duration;if(typeof p==='number'&&typeof d==='number'&&isFinite(p)&&isFinite(d)&&d>0&&window.CinemaVidSrc){window.CinemaVidSrc.onVidSrcProgress(p,d);}});})();</script></body></html>"""
+                        wv.loadDataWithBaseURL("https://vidsrc.sh/", html, "text/html", "UTF-8", null)
+                    } else {
+                        wv.loadUrl(url)
+                    }
                 }
             },
             modifier = Modifier.fillMaxSize()
