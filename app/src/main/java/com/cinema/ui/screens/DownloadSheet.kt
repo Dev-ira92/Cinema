@@ -1,6 +1,7 @@
 package com.cinema.ui.screens
 
 import com.cinema.data.AppPrefs
+import com.cinema.data.api.NaturalLanguageTorrentQuery
 
 import com.cinema.ui.theme.CinemaBorder
 import android.content.ClipData
@@ -380,19 +381,22 @@ private fun TorrentTab(
     var busy by remember { mutableStateOf(true) }
     var attempt by remember { mutableStateOf(0) }
     var magnetText by remember { mutableStateOf("") }
+    var naturalQueryInput by remember { mutableStateOf("") }
+    var naturalQuery by remember { mutableStateOf("") }
     val stream by TorrentStreamer.state.collectAsState()
 
-    LaunchedEffect(title, year, isTv, imdbId, season, episode, attempt) {
+    LaunchedEffect(title, year, isTv, imdbId, season, episode, attempt, naturalQuery) {
         busy = true
         searchResult = null
         try {
+            val parsed = NaturalLanguageTorrentQuery.parse(naturalQuery, title, year, AppPrefs.pickRules(ctx))
             searchResult = TorrentApi.search(
-                title, year, isTv, imdbId, season, episode,
+                parsed.title, parsed.year, isTv, imdbId, season, episode,
                 AppPrefs.unit3dUrl(ctx), AppPrefs.unit3dToken(ctx),
                 AppPrefs.enabledTorrentProviders(ctx), AppPrefs.torrentProviderOrder(ctx),
                 AppPrefs.jackettUrl(ctx), AppPrefs.jackettApiKey(ctx),
                 AppPrefs.prowlarrUrl(ctx), AppPrefs.prowlarrApiKey(ctx),
-                AppPrefs.pickRules(ctx)
+                parsed.rules
             )
         } finally {
             busy = false
@@ -459,6 +463,20 @@ private fun TorrentTab(
 
     val streaming = stream.phase == TorrentStreamer.Phase.Metadata ||
         stream.phase == TorrentStreamer.Phase.Buffering
+
+    // Natural-language search: title plus optional year, resolution and HDR/Dolby Vision.
+    GlassSearchBar(
+        query = naturalQueryInput,
+        onQueryChange = { naturalQueryInput = it },
+        placeholder = "مثلاً: Dune 2021 4K Dolby Vision"
+    )
+    if (naturalQuery.isNotBlank()) {
+        val parsedPreview = NaturalLanguageTorrentQuery.parse(naturalQueryInput, title, year, AppPrefs.pickRules(ctx))
+        if (parsedPreview.detected.isNotEmpty()) {
+            Text("تشخیص داده‌شده: ${parsedPreview.detected.joinToString(" · ")}", color = CinemaHint, style = MaterialTheme.typography.bodySmall)
+        }
+        GlassButton("جست‌وجو با توضیحات", { if (naturalQuery == naturalQueryInput) attempt++ else naturalQuery = naturalQueryInput }, style = GlassButtonStyle.Glass, height = 44.dp, modifier = Modifier.fillMaxWidth())
+    }
 
     // ── Multi-source search results (movies and TV episodes) ──────────────────
     when {
