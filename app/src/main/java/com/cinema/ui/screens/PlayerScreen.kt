@@ -2031,10 +2031,10 @@ private fun CompatWebPlayer(
                             customCallback = callback
                         }
                         override fun onHideCustomView() {
-                            val callback = customCallback
+                            // The WebView is already notifying us that its custom view closed.
+                            // Do not call CustomViewCallback again here; it is only for app-initiated exit.
                             customView = null
                             customCallback = null
-                            callback?.onCustomViewHidden()
                         }
                     }
                     wv.webViewClient = object : WebViewClient() {
