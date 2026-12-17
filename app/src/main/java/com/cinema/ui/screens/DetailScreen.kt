@@ -224,11 +224,18 @@ fun DetailScreen(
         val seasonsToCheck = seasonInfos.sortedByDescending { it.seasonNumber }.take(4)
         for (seasonInfo in seasonsToCheck) {
             val seasonNumber = seasonInfo.seasonNumber ?: continue
-            val aired = runCatching {
-                api.season(details.id ?: return@runCatching com.cinema.data.api.TmdbSeason(), seasonNumber, vm.language)
-                    .episodes.orEmpty()
-                    .filter { !it.airDate.isNullOrBlank() && it.airDate <= today && (it.episodeNumber ?: 0) > 0 }
-                    .maxByOrNull { it.episodeNumber ?: 0 }
+            val aired: com.cinema.data.api.TmdbEpisode? = runCatching {
+                val seasonData: com.cinema.data.api.TmdbSeason = api.season(
+                    details.id ?: return@runCatching null,
+                    seasonNumber,
+                    vm.language
+                )
+                seasonData.episodes.orEmpty()
+                    .filter { episode ->
+                        val date = episode.airDate
+                        !date.isNullOrBlank() && date <= today && (episode.episodeNumber ?: 0) > 0
+                    }
+                    .maxByOrNull { episode -> episode.episodeNumber ?: 0 }
             }.getOrNull()
             if (aired != null) {
                 latestAiredSeason = seasonNumber
