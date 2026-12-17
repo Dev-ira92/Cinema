@@ -142,7 +142,7 @@ private suspend fun fetchImdbId(tmdbId: String, isTv: Boolean, key: String): Str
 fun DetailScreen(
     item          : MediaItem,
     onBack        : () -> Unit,
-    onPlay        : (url: String, title: String) -> Unit,
+    onPlay        : (url: String, title: String, tmdbId: String, isTv: Boolean, season: Int, episode: Int) -> Unit,
     onPersonClick : (id: Int, name: String) -> Unit,
     onMediaClick  : (MediaItem) -> Unit = {},
     vm            : DetailViewModel = viewModel()
@@ -588,7 +588,7 @@ fun DetailScreen(
                                     val epTitle = if (item.isTv)
                                         "${item.title} S${selectedSeason}E${selectedEpisode}"
                                     else item.title
-                                    onPlay(url, epTitle)
+                                    onPlay(url, epTitle, item.tmdbId.orEmpty(), item.isTv, selectedSeason, selectedEpisode)
                                 }
                             }
                         },

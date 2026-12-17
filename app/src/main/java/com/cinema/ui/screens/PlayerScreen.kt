@@ -319,6 +319,10 @@ internal val INTERCEPT_JS = """
 fun PlayerScreen(
     url   : String,
     title : String,
+    tmdbId: String = "",
+    isTv: Boolean = false,
+    season: Int? = null,
+    episode: Int? = null,
     onBack: () -> Unit
 ) {
     // The video player is always dark, whatever theme is selected.
@@ -327,7 +331,7 @@ fun PlayerScreen(
         onDispose { com.cinema.ui.theme.AppTheme.forceDark = false }
     }
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-        PlayerContent(url, title, onBack)
+        PlayerContent(url, title, tmdbId, isTv, season, episode, onBack)
     }
 }
 
@@ -337,6 +341,10 @@ fun PlayerScreen(
 private fun PlayerContent(
     url   : String,
     title : String,
+    tmdbId: String,
+    isTv: Boolean,
+    season: Int?,
+    episode: Int?,
     onBack: () -> Unit
 ) {
     val context   = LocalContext.current
@@ -516,15 +524,21 @@ private fun PlayerContent(
 
             // Extra subtitles by title id: TSDB first (converted to local WebVTT, auto-translated
             // when the chosen language is missing), the old Wyzie service only as a fallback.
-            val tmdbMatch = Regex("/(movie|tv)/(\\d+)(?:/(\\d+)/(\\d+))?").find(url)
-            // The fetch keeps running in the background if it takes longer than the wait below
-            // (e.g. translating a whole film): the result is cached, so the next start has it instantly.
-            val tsdbJob = if (tmdbMatch == null || direct) null else scope.async(kotlinx.coroutines.Dispatchers.IO) {
+            // Subtitle lookup uses the media identity passed by DetailScreen, not the embed URL.
+            // This works consistently for providers using TMDB ids and providers using IMDb ids.
+            val resolvedTmdbId = tmdbId.ifBlank {
+                Regex("/(movie|tv)/(\\d+)(?:/(\\d+)/(\\d+))?").find(url)?.groupValues?.get(2).orEmpty()
+            }
+            val resolvedSeason = season ?: Regex("/tv/\\d+/(\\d+)/(\\d+)").find(url)?.groupValues?.get(1)?.toIntOrNull()
+            val resolvedEpisode = episode ?: Regex("/tv/\\d+/(\\d+)/(\\d+)").find(url)?.groupValues?.get(2)?.toIntOrNull()
+            val hasSubtitleIdentity = resolvedTmdbId.isNotBlank()
+            // The fetch keeps running in the background if it takes longer than the wait below.
+            val tsdbJob = if (!hasSubtitleIdentity || direct) null else scope.async(kotlinx.coroutines.Dispatchers.IO) {
                 com.cinema.data.api.TsdbApi.fetch(
                     context = context,
-                    tmdbId = tmdbMatch.groupValues[2],
-                    season = tmdbMatch.groupValues[3].toIntOrNull(),
-                    episode = tmdbMatch.groupValues[4].toIntOrNull(),
+                    tmdbId = resolvedTmdbId,
+                    season = resolvedSeason.takeIf { isTv },
+                    episode = resolvedEpisode.takeIf { isTv },
                     lang = langKey(AppPrefs.subtitleLang(context)),
                     release = title
                 )
@@ -536,10 +550,10 @@ private fun PlayerContent(
                 if (liveCacheFile != null) { lt.start(liveCacheFile); liveTranslation = lt }
             }
 
-            val wyzie = if (tsdb.isNotEmpty() || tsdbRes?.live != null || tmdbMatch == null || direct) emptyList() else withTimeoutOrNull(4_000) {
-                val id = tmdbMatch.groupValues[2]
-                val se = tmdbMatch.groupValues[3].toIntOrNull()
-                val ep = tmdbMatch.groupValues[4].toIntOrNull()
+            val wyzie = if (tsdb.isNotEmpty() || tsdbRes?.live != null || !hasSubtitleIdentity || direct) emptyList() else withTimeoutOrNull(4_000) {
+                val id = resolvedTmdbId
+                val se = resolvedSeason.takeIf { isTv }
+                val ep = resolvedEpisode.takeIf { isTv }
                 listOf(AppPrefs.subtitleLang(context), "en").filter { it.isNotBlank() }.distinct()
                     .flatMap { l -> com.cinema.data.api.WyzieApi.search(id, se, ep, l, title).take(2) }
             } ?: emptyList()
