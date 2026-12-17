@@ -59,6 +59,7 @@ object AppPrefs {
     private const val KEY_TMDB             = "tmdb_key"
     private const val KEY_PROVIDER         = "player_provider"
     private const val KEY_SUBTITLE_LANG    = "subtitle_lang"
+    private const val KEY_SUBTITLE_DELAY_MS = "subtitle_delay_ms"
     private const val KEY_CONTENT_LANG     = "content_lang"
     private const val KEY_PLAYBACK_SPEED   = "playback_speed"
     private const val KEY_AUTO_PLAY        = "auto_play"
@@ -136,6 +137,14 @@ object AppPrefs {
 
     fun setSubtitleLang(context: Context, code: String) {
         prefs(context).edit().putString(KEY_SUBTITLE_LANG, code).apply()
+    }
+
+    /** Offset applied while converting external SRT/VTT/ASS subtitle files. */
+    fun subtitleDelayMs(context: Context): Int =
+        prefs(context).getInt(KEY_SUBTITLE_DELAY_MS, 0).coerceIn(-5000, 5000)
+
+    fun setSubtitleDelayMs(context: Context, value: Int) {
+        prefs(context).edit().putInt(KEY_SUBTITLE_DELAY_MS, value.coerceIn(-5000, 5000)).apply()
     }
 
     // ── Content language ──────────────────────────────────────────────────
