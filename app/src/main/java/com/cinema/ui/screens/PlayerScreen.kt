@@ -375,6 +375,8 @@ private fun PlayerContent(
     var sleepMinutes  by remember { mutableIntStateOf(0) }   // 0 = off
     // Live translation of the English subtitles (when the wanted language has no file)
     var liveTranslation by remember { mutableStateOf<com.cinema.data.api.LiveTranslation?>(null) }
+    var liveTranslationCacheFile by remember { mutableStateOf<java.io.File?>(null) }
+    var liveTranslationPaused by remember { mutableStateOf(false) }
     var liveEnabled     by remember { mutableStateOf(true) }
     var livePos         by remember { mutableLongStateOf(0L) }
     var duration    by remember { mutableLongStateOf(0L) }
@@ -547,7 +549,12 @@ private fun PlayerContent(
             val tsdb = tsdbRes?.subtitles ?: emptyList()
             val liveCacheFile = tsdbRes?.liveCache
             tsdbRes?.live?.let { lt ->
-                if (liveCacheFile != null) { lt.start(liveCacheFile); liveTranslation = lt }
+                if (liveCacheFile != null) {
+                    liveTranslationCacheFile = liveCacheFile
+                    lt.start(liveCacheFile)
+                    liveTranslation = lt
+                    liveTranslationPaused = false
+                }
             }
 
             // Use Wyzie as a secondary catalogue whenever TSDB did not provide the
@@ -1305,6 +1312,24 @@ private fun PlayerContent(
                                     onClick = { liveEnabled = !liveEnabled }
                                 )
                                 Spacer(Modifier.height(6.dp))
+                                val canResumeTranslation = liveTranslationCacheFile != null
+                                if (canResumeTranslation) {
+                                    GlassOptionRow(
+                                        label = if (liveTranslationPaused) "ادامه ترجمه کامل زیرنویس" else "توقف موقت ترجمه",
+                                        selected = !liveTranslationPaused,
+                                        onClick = {
+                                            val cache = liveTranslationCacheFile
+                                            if (liveTranslationPaused && cache != null) {
+                                                lt.resume(cache)
+                                                liveTranslationPaused = false
+                                            } else {
+                                                lt.pause()
+                                                liveTranslationPaused = true
+                                            }
+                                        }
+                                    )
+                                    Spacer(Modifier.height(6.dp))
+                                }
                             }
                             Column(
                                 modifier = Modifier.heightIn(max = 150.dp).verticalScroll(rememberScrollState()),
