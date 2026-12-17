@@ -56,8 +56,8 @@ data class TorrentSearchResponse(
  * Multi-source torrent search. Providers are queried independently so one unavailable
  * index does not prevent results from the others being shown.
  *
- * Supported public providers: YTS (movies with IMDb ID), Knaben, TorrentsCSV, APIBay,
- * Nyaa (RSS) and SubsPlease (anime JSON API). This class only discovers releases;
+ * Supported public providers include YTS, Knaben, TorrentsCSV, APIBay, Nyaa, SubsPlease,
+ * BitSearch and EZTV. This class only discovers releases;
  * the existing jlibtorrent engine remains responsible
  * for streaming the selected magnet.
  */
@@ -102,8 +102,8 @@ object TorrentApi {
         val query = buildQuery(title, year, isTv, season, episode)
         if (query.isBlank()) return@coroutineScope TorrentSearchResponse(emptyList(), emptyList())
 
-        val enabled = enabledProviders ?: setOf("knaben", "torrentscsv", "thepiratebay", "nyaa", "yts", "subsplease", "unit3d", "jackett", "prowlarr")
-        val order = providerOrder ?: listOf("knaben", "torrentscsv", "thepiratebay", "nyaa", "yts", "subsplease", "unit3d", "jackett", "prowlarr")
+        val enabled = enabledProviders ?: setOf("knaben", "torrentscsv", "thepiratebay", "nyaa", "yts", "subsplease", "bitsearch", "eztv", "unit3d", "jackett", "prowlarr")
+        val order = providerOrder ?: listOf("knaben", "torrentscsv", "thepiratebay", "nyaa", "yts", "subsplease", "bitsearch", "eztv", "unit3d", "jackett", "prowlarr")
         val jobs = mutableListOf<kotlinx.coroutines.Deferred<Triple<Boolean, List<TorrentOption>, String>>>()
         order.forEach { provider ->
             if (provider !in enabled) return@forEach
@@ -114,6 +114,8 @@ object TorrentApi {
                 "nyaa" -> jobs += async(Dispatchers.IO) { sourceResult("Nyaa") { searchNyaa(query) } }
                 "yts" -> if (!isTv && !imdbId.isNullOrBlank()) jobs += async(Dispatchers.IO) { sourceResult("YTS") { searchYts(imdbId, title) } }
                 "subsplease" -> if (isTv) jobs += async(Dispatchers.IO) { sourceResult("SubsPlease") { searchSubsPlease(query) } }
+                "bitsearch" -> jobs += async(Dispatchers.IO) { sourceResult("BitSearch") { searchBitSearch(query, isTv) } }
+                "eztv" -> if (isTv && !imdbId.isNullOrBlank()) jobs += async(Dispatchers.IO) { sourceResult("EZTV") { searchEztv(imdbId) } }
                 "unit3d" -> if (!unit3dUrl.isNullOrBlank() && !unit3dToken.isNullOrBlank()) {
                     jobs += async(Dispatchers.IO) { sourceResult("UNIT3D") { searchUnit3d(unit3dUrl, unit3dToken, query, imdbId) } }
                 }
@@ -152,6 +154,8 @@ object TorrentApi {
                         "Nyaa" -> "nyaa"
                         "YTS" -> "yts"
                         "SubsPlease" -> "subsplease"
+                        "BitSearch" -> "bitsearch"
+                        "EZTV" -> "eztv"
                         "UNIT3D" -> "unit3d"
                         "Jackett" -> "jackett"
                         "Prowlarr" -> "prowlarr"
@@ -266,6 +270,68 @@ object TorrentApi {
                 name, "The Pirate Bay", item.optInt("seeders"), item.optInt("leechers"),
                 bytes, magnet(hash, name)
             )
+        }
+        return out
+    }
+
+    /** BitSearch public REST API. No account or API key is required for its free tier. */
+    private fun searchBitSearch(query: String, isTv: Boolean): List<TorrentOption> {
+        val url = okhttp3.HttpUrl.Builder()
+            .scheme("https").host("bitsearch.eu").addPathSegments("api/v1/search")
+            .addQueryParameter("q", query)
+            .addQueryParameter("category", if (isTv) "3" else "2")
+            .addQueryParameter("sort", "seeders")
+            .addQueryParameter("order", "desc")
+            .addQueryParameter("limit", "50")
+            .build()
+        val request = Request.Builder().url(url).get()
+            .header("Accept", "application/json")
+            .header("User-Agent", USER_AGENT).build()
+        val root = executeJsonObject(request)
+        if (!root.optBoolean("success", true)) error("BitSearch API returned an unsuccessful response")
+        val results = root.optJSONArray("results") ?: JSONArray()
+        val out = mutableListOf<TorrentOption>()
+        for (i in 0 until results.length()) {
+            val item = results.optJSONObject(i) ?: continue
+            val name = item.optString("title").trim()
+            val hash = item.optString("infohash").trim()
+            if (name.isBlank() || !hash.matches(Regex("(?i)^[a-f0-9]{40}$"))) continue
+            val swarm = item.optJSONObject("swarm")
+            val seeds = item.optInt("seeders", swarm?.optInt("seeders") ?: 0)
+            val leechers = item.optInt("leechers", swarm?.optInt("leechers") ?: 0)
+            val bytes = item.optLong("size", 0L)
+            out += option(name, "BitSearch", seeds, leechers, bytes, magnet(hash, name))
+        }
+        return out
+    }
+
+    /** EZTV's public IMDb lookup API; only used for TV results with a known IMDb ID. */
+    private fun searchEztv(imdbId: String): List<TorrentOption> {
+        val normalizedId = imdbId.trim().removePrefix("tt")
+        if (!normalizedId.matches(Regex("^[0-9]{5,}$"))) return emptyList()
+        val url = okhttp3.HttpUrl.Builder()
+            .scheme("https").host("eztvx.to").addPathSegments("api/get-torrents")
+            .addQueryParameter("imdb_id", normalizedId)
+            .addQueryParameter("limit", "100")
+            .addQueryParameter("page", "1")
+            .build()
+        val request = Request.Builder().url(url).get()
+            .header("Accept", "application/json")
+            .header("User-Agent", USER_AGENT).build()
+        val root = executeJsonObject(request)
+        val torrents = root.optJSONArray("torrents") ?: JSONArray()
+        val out = mutableListOf<TorrentOption>()
+        for (i in 0 until torrents.length()) {
+            val item = torrents.optJSONObject(i) ?: continue
+            val name = item.optString("title").ifBlank { item.optString("filename") }.trim()
+            if (name.isBlank()) continue
+            val suppliedMagnet = item.optString("magnet_url").takeIf { it.startsWith("magnet:?") }
+            val hash = item.optString("hash").trim()
+            val link = suppliedMagnet ?: hash.takeIf { it.matches(Regex("(?i)^[a-f0-9]{40}$")) }?.let { magnet(it, name) }
+                ?: continue
+            val bytes = item.optLong("size_bytes", item.optLong("size", 0L))
+            out += option(name, "EZTV", item.optInt("seeds", item.optInt("seeders")),
+                item.optInt("peers", item.optInt("leechers")), bytes, link)
         }
         return out
     }
