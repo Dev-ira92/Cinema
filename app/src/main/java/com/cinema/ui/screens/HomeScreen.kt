@@ -97,6 +97,7 @@ fun HomeScreen(
     onBrowse          : (BrowseKind, Boolean, Int, Int, String) -> Unit = { _, _, _, _, _ -> },
     onSettingsClick   : () -> Unit,
     onAccountClick    : () -> Unit = {},
+    onInternalServerClick: () -> Unit = {},
     vm                : ExploreViewModel = viewModel()
 ) {
     val context = LocalContext.current
@@ -128,7 +129,7 @@ fun HomeScreen(
                 .displayCutoutPadding()
         ) {
             // While searching, the title row goes away so the results get the whole screen.
-            if (!searchActive) HomeHeader(onSettingsClick, onAccountClick) else Spacer(Modifier.height(8.dp))
+            if (!searchActive) HomeHeader(onSettingsClick, onAccountClick, onInternalServerClick) else Spacer(Modifier.height(8.dp))
 
             Row(
                 modifier = Modifier.padding(horizontal = 16.dp),
@@ -205,7 +206,7 @@ fun HomeScreen(
 // ── Header ────────────────────────────────────────────────────────────────────
 
 @Composable
-private fun HomeHeader(onSettingsClick: () -> Unit, onAccountClick: () -> Unit) {
+private fun HomeHeader(onSettingsClick: () -> Unit, onAccountClick: () -> Unit, onInternalServerClick: () -> Unit) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -238,6 +239,9 @@ private fun HomeHeader(onSettingsClick: () -> Unit, onAccountClick: () -> Unit) 
                 )
             }
         }
+        com.cinema.ui.components.GlassChip(
+            label = "Internal", selected = false, onClick = onInternalServerClick
+        )
         GlassIconButton(
             icon = Icons.Rounded.Person,
             contentDescription = "حساب کاربری",

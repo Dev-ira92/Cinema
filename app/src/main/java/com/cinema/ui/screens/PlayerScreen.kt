@@ -323,6 +323,7 @@ fun PlayerScreen(
     isTv: Boolean = false,
     season: Int? = null,
     episode: Int? = null,
+    allowExternalUrl: Boolean = false,
     onBack: () -> Unit
 ) {
     // The video player is always dark, whatever theme is selected.
@@ -331,7 +332,7 @@ fun PlayerScreen(
         onDispose { com.cinema.ui.theme.AppTheme.forceDark = false }
     }
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-        PlayerContent(url, title, tmdbId, isTv, season, episode, onBack)
+        PlayerContent(url, title, tmdbId, isTv, season, episode, allowExternalUrl, onBack)
     }
 }
 
@@ -345,11 +346,20 @@ private fun PlayerContent(
     isTv: Boolean,
     season: Int?,
     episode: Int?,
+    allowExternalUrl: Boolean,
     onBack: () -> Unit
 ) {
     val context   = LocalContext.current
     val activity  = remember(context) { context.findActivity() }
-    val safeUrl   = remember(url) { url.takeIf { Server2.isAllowedUrl(it) } }
+    val safeUrl   = remember(url, allowExternalUrl) {
+        url.takeIf { candidate ->
+            if (!allowExternalUrl) Server2.isAllowedUrl(candidate)
+            else runCatching {
+                val parsed = Uri.parse(candidate)
+                parsed.scheme in setOf("https", "http") && !parsed.host.isNullOrBlank()
+            }.getOrDefault(false)
+        }
+    }
     val direct    = remember(url) {
         url.startsWith("content://") ||
             url.startsWith("file://") || url.startsWith("http://127.0.0.1")
@@ -1927,39 +1937,11 @@ private fun CompatWebPlayer(
     var customCallback by remember { mutableStateOf<WebChromeClient.CustomViewCallback?>(null) }
     var foundStream by remember { mutableStateOf<String?>(null) }
     val web = remember { mutableStateOf<WebView?>(null) }
-    val context = LocalContext.current
-    val activity = remember(context) { context.findActivity() }
-
-    // The provider's own fullscreen view must take over the Activity window, not just
-    // occupy the WebView's Compose bounds. Restore the previous orientation on exit.
-    DisposableEffect(customView, activity) {
-        val act = activity
-        if (customView == null || act == null) return@DisposableEffect onDispose { }
-        val previousOrientation = act.requestedOrientation
-        // Let the custom player view extend into the status/navigation-bar areas.
-        // The bars are hidden below, so this prevents an unused inset band around the video.
-        act.window.decorView.setBackgroundColor(android.graphics.Color.BLACK)
-        WindowCompat.setDecorFitsSystemWindows(act.window, false)
-        act.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-        WindowCompat.getInsetsController(act.window, act.window.decorView).apply {
-            systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-            hide(WindowInsetsCompat.Type.systemBars())
-        }
-        onDispose {
-            act.requestedOrientation = previousOrientation
-            WindowCompat.getInsetsController(act.window, act.window.decorView)
-                .show(WindowInsetsCompat.Type.systemBars())
-            // Restore the app's normal edge/inset behavior after leaving provider fullscreen.
-            WindowCompat.setDecorFitsSystemWindows(act.window, true)
-        }
-    }
 
     BackHandler {
         if (customView != null) {
-            val callback = customCallback
-            customCallback = null
+            customCallback?.onCustomViewHidden()
             customView = null
-            callback?.onCustomViewHidden()
         } else onBack()
     }
     DisposableEffect(Unit) {
@@ -1982,10 +1964,6 @@ private fun CompatWebPlayer(
                         setSupportMultipleWindows(false)
                         setSupportZoom(false)
                         builtInZoomControls = false
-                        // Ask responsive embed pages to lay out against the real device viewport.
-                        useWideViewPort = true
-                        loadWithOverviewMode = true
-                        textZoom = 100
                         userAgentString = WebSettings.getDefaultUserAgent(ctx)
                             .replace("; wv", "").replace(" Version/4.0", "")
                     }
@@ -1996,9 +1974,6 @@ private fun CompatWebPlayer(
                         setAcceptThirdPartyCookies(wv, true)
                     }
                     wv.setBackgroundColor(android.graphics.Color.BLACK)
-                    wv.isVerticalScrollBarEnabled = false
-                    wv.isHorizontalScrollBarEnabled = false
-                    wv.overScrollMode = View.OVER_SCROLL_NEVER
                     if (interactive) {
                         val progressBridge = object {
                             @JavascriptInterface
@@ -2021,24 +1996,10 @@ private fun CompatWebPlayer(
                     }
                     wv.webChromeClient = object : WebChromeClient() {
                         override fun onShowCustomView(view: View?, callback: CustomViewCallback?) {
-                            if (view == null) {
-                                callback?.onCustomViewHidden()
-                                return
-                            }
-                            // Ignore duplicate enter-fullscreen callbacks instead of firing a stale
-                            // callback that could immediately close the newly requested view.
-                            if (customView != null) return
-                            (view.parent as? android.view.ViewGroup)?.removeView(view)
-                            view.layoutParams = android.view.ViewGroup.LayoutParams(
-                                android.view.ViewGroup.LayoutParams.MATCH_PARENT,
-                                android.view.ViewGroup.LayoutParams.MATCH_PARENT
-                            )
                             customView = view
                             customCallback = callback
                         }
                         override fun onHideCustomView() {
-                            // The WebView is already notifying us that its custom view closed.
-                            // Do not call CustomViewCallback again here; it is only for app-initiated exit.
                             customView = null
                             customCallback = null
                         }
@@ -2070,7 +2031,7 @@ private fun CompatWebPlayer(
                             val u = req.url
                             if (u.scheme != "http" && u.scheme != "https") return true   // intent:, market: …
                             // Server 2 hops across several hosts: only block unknown hosts on the normal path.
-                            return if (interactive) false else !Server2.isAllowedUrl(u.toString())
+                            return if (interactive) false else !(Server2.isAllowedUrl(u.toString()) || (allowExternalUrl && u.scheme in setOf("https", "http") && !u.host.isNullOrBlank()))
                         }
 
                         // Passive look at the page's requests (no script injection, so the captcha is untouched).
@@ -2092,7 +2053,7 @@ private fun CompatWebPlayer(
                             Uri.parse(url).buildUpon().appendQueryParameter("startAt", (resumeMs / 1000L).toString()).build().toString()
                         } else url
                         val iframeUrl = embedUrl.replace("&", "&amp;").replace("\"", "&quot;")
-                        val html = """<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,viewport-fit=cover"><style>*{box-sizing:border-box}html,body{position:fixed;inset:0;margin:0;padding:0;width:100%;height:100%;min-height:100%;background:#000;overflow:hidden}iframe{position:absolute;inset:0;display:block;border:0;margin:0;padding:0;width:100%;height:100%;}</style></head><body><iframe id="vidsrc-player" src="$iframeUrl" allow="autoplay; fullscreen; picture-in-picture; encrypted-media" allowfullscreen referrerpolicy="origin"></iframe><script>(function(){var f=document.getElementById('vidsrc-player');window.addEventListener('message',function(e){if(e.origin!=='https://vidsrc.sh'||e.source!==f.contentWindow)return;var m=e.data;if(!m||m.type!=='PLAYER_EVENT'||!m.data)return;var p=m.data.player_progress,d=m.data.player_duration;if(typeof p==='number'&&typeof d==='number'&&isFinite(p)&&isFinite(d)&&d>0&&window.CinemaVidSrc){window.CinemaVidSrc.onVidSrcProgress(p,d);}});})();</script></body></html>"""
+                        val html = """<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1"><style>html,body{margin:0;width:100%;height:100%;background:#000;overflow:hidden}iframe{border:0;width:100%;height:100%;}</style></head><body><iframe id="vidsrc-player" src="$iframeUrl" allow="autoplay; fullscreen; picture-in-picture; encrypted-media" allowfullscreen referrerpolicy="origin"></iframe><script>(function(){var f=document.getElementById('vidsrc-player');window.addEventListener('message',function(e){if(e.origin!=='https://vidsrc.sh'||e.source!==f.contentWindow)return;var m=e.data;if(!m||m.type!=='PLAYER_EVENT'||!m.data)return;var p=m.data.player_progress,d=m.data.player_duration;if(typeof p==='number'&&typeof d==='number'&&isFinite(p)&&isFinite(d)&&d>0&&window.CinemaVidSrc){window.CinemaVidSrc.onVidSrcProgress(p,d);}});})();</script></body></html>"""
                         wv.loadDataWithBaseURL("https://vidsrc.sh/", html, "text/html", "UTF-8", null)
                     } else {
                         wv.loadUrl(url)
