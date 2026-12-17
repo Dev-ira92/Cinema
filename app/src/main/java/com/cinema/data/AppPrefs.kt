@@ -236,12 +236,19 @@ object AppPrefs {
         val p = prefs(context)
         val version = p.getInt("play_source_order_version", 0)
         if (version < 1) {
-            // Previous order: Vidfast, Cinezo, VAPLayer, Torrent.
-            // New order inserts VidLink at the front; keep the user's old selection.
+            // Previous order: Vidfast, Cinezo, VAPLayer, Torrent. Insert VidLink first.
             val migrated = if (!p.contains(KEY_SOURCE)) 0 else when (val old = p.getInt(KEY_SOURCE, 0)) {
                 0 -> 1; 1 -> 2; 2 -> 3; 3 -> 4; else -> old.coerceIn(0, 20)
             }
             p.edit().putInt(KEY_SOURCE, migrated).putInt("play_source_order_version", 1).apply()
+            return migrated
+        }
+        if (version < 2) {
+            // Insert VidSrc after VidLink; shift the existing providers and Torrent down one slot.
+            val migrated = if (!p.contains(KEY_SOURCE)) 0 else when (val old = p.getInt(KEY_SOURCE, 0)) {
+                0 -> 0; 1 -> 2; 2 -> 3; 3 -> 4; 4 -> 5; else -> old.coerceIn(0, 20)
+            }
+            p.edit().putInt(KEY_SOURCE, migrated).putInt("play_source_order_version", 2).apply()
             return migrated
         }
         return p.getInt(KEY_SOURCE, 0).coerceIn(0, 20)
@@ -249,7 +256,7 @@ object AppPrefs {
 
     fun setPlaySource(context: Context, v: Int) {
         prefs(context).edit().putInt(KEY_SOURCE, v.coerceIn(0, 20))
-            .putInt("play_source_order_version", 1).apply()
+            .putInt("play_source_order_version", 2).apply()
     }
 
     // ── App language (whole UI) ───────────────────────────────────────────
