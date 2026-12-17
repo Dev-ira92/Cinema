@@ -276,9 +276,9 @@ fun DetailScreen(
     fun urlFor(index: Int): String? =
         if (item.isTv) Server2.tvUrlFor(index, item.tmdbId, selectedSeason, selectedEpisode, subLang, imdbId)
         else Server2.movieUrlFor(index, item.tmdbId, subLang, imdbId)
-    // The Download sheet always works on Server 1 (the only one whose video link can be extracted).
+    // The Download sheet uses Cinezo, the legacy provider whose video link can be extracted.
     val chosenServerUrl = if (source < torrentSource) urlFor(source) else null
-    // The download sheet extracts the video link of the chosen server (server 1 when torrent is chosen).
+    // Torrent downloads keep using the extractable Cinezo source when needed.
     val watchUrl = remember(item.tmdbId, item.isTv, selectedSeason, selectedEpisode, subLang, source) {
         urlFor(if (source < torrentSource) source else Server2.extractableIndex)
     }

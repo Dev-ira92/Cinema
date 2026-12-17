@@ -1535,6 +1535,9 @@ private fun PlayerContent(
                 url = safeUrl,
                 interactive = interactive,
                 onSubtitle = { u -> if (!subs.contains(u)) subs.add(u) },
+                onProgress = { positionMs, durationMs ->
+                    com.cinema.data.WatchProgress.save(context, url, positionMs, durationMs)
+                },
                 onUseStream = { u ->
                     webMode = false
                     autoFallbackDone = true
@@ -1916,6 +1919,7 @@ private fun CompatWebPlayer(
     url: String,
     interactive: Boolean,
     onSubtitle: (String) -> Unit,
+    onProgress: (Long, Long) -> Unit,
     onUseStream: (String) -> Unit,
     onBack: () -> Unit
 ) {
@@ -1960,6 +1964,17 @@ private fun CompatWebPlayer(
                         setAcceptThirdPartyCookies(wv, true)
                     }
                     wv.setBackgroundColor(android.graphics.Color.BLACK)
+                    if (interactive) {
+                        wv.addJavascriptInterface(object {
+                            @JavascriptInterface
+                            fun onVidLinkProgress(positionSeconds: Double, durationSeconds: Double) {
+                                if (!positionSeconds.isFinite() || !durationSeconds.isFinite()) return
+                                val positionMs = (positionSeconds * 1000.0).toLong().coerceAtLeast(0L)
+                                val durationMs = (durationSeconds * 1000.0).toLong().coerceAtLeast(0L)
+                                if (durationMs > 0L) onProgress(positionMs, durationMs)
+                            }
+                        }, "CinemaVidLink")
+                    }
                     wv.webChromeClient = object : WebChromeClient() {
                         override fun onShowCustomView(view: View?, callback: CustomViewCallback?) {
                             customView = view
@@ -1971,6 +1986,26 @@ private fun CompatWebPlayer(
                         }
                     }
                     wv.webViewClient = object : WebViewClient() {
+                        override fun onPageFinished(view: WebView?, pageUrl: String?) {
+                            super.onPageFinished(view, pageUrl)
+                            if (interactive) {
+                                view?.evaluateJavascript("""(function(){
+                                    if (window.__cinemaVidLinkListener) return;
+                                    window.__cinemaVidLinkListener = true;
+                                    window.addEventListener('message', function(event) {
+                                        if (event.origin !== 'https://vidlink.pro') return;
+                                        var data = event.data;
+                                        if (!data || typeof data !== 'object') return;
+                                        if (data.type !== 'PLAYER_EVENT' && data.type !== 'MEDIA_DATA') return;
+                                        var pos = Number(data.currentTime || data.progress || 0);
+                                        var dur = Number(data.duration || 0);
+                                        if (isFinite(pos) && isFinite(dur) && dur > 0 && window.CinemaVidLink) {
+                                            window.CinemaVidLink.onVidLinkProgress(pos, dur);
+                                        }
+                                    });
+                                })();""".trimIndent(), null)
+                            }
+                        }
                         override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
                             val req = request ?: return true
                             if (!req.isForMainFrame) return false          // never block iframes (captcha / player)
