@@ -63,8 +63,8 @@ class DetailViewModel : ViewModel() {
                     ?: throw IllegalStateException("This title was not found on TMDB.")
                 tmdbId = id
 
-                val details = if (isTv) api.tv(id, language, "credits")
-                              else      api.movie(id, language, "credits")
+                val details = if (isTv) api.tv(id, language, "credits,videos")
+                              else      api.movie(id, language, "credits,videos")
 
                 var overview = details.overview?.trim().orEmpty()
                 var english  = language.startsWith("en") && overview.isNotBlank()
