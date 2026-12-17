@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import com.cinema.data.UserProfile
 import com.cinema.data.api.PersonItem
 import com.cinema.data.api.TmdbApi
+import com.cinema.data.api.ImdbSuggestApi
 import com.cinema.data.api.TmdbHit
 import com.cinema.data.api.TmdbPersonCredits
 import com.cinema.data.api.tmdbImage
@@ -444,6 +445,7 @@ class ExploreViewModel : ViewModel() {
         val f = parsed.filters.copy(type = if (tab == HomeTab.TV) TypeFilter.Tv else TypeFilter.Movie)
         val hits: List<TmdbHit>
         var people: List<PersonItem> = emptyList()
+        var imdbTitles: List<MediaItem> = emptyList()
 
         if (parsed.text.isBlank()) {
             hits = discover(f)
@@ -463,17 +465,22 @@ class ExploreViewModel : ViewModel() {
             }
             return
         } else {
-            // Titles tab: search only the type of the selected tab (movies or series) so pages are
-            // never half filled with other types; in parallel look for a clearly matching person.
+            // Titles tab: search the selected type in TMDB and, on the first page, IMDb.
+            // IMDb autocomplete is supplemental: its failure must never break TMDB search.
             val isTvTab = tab == HomeTab.TV
-            val (titleRes, personRes) = coroutineScope {
+            val (titleRes, personRes, imdbRes) = coroutineScope {
                 val t = async {
                     if (isTvTab) TmdbApi.service.searchTv(parsed.text, lang, page)
                     else TmdbApi.service.searchMovie(parsed.text, lang, page)
                 }
                 val p = if (first) async { runCatching { TmdbApi.service.searchPerson(parsed.text, lang, 1) }.getOrNull() } else null
-                t.await() to p?.await()
+                val i = if (first) async {
+                    runCatching { ImdbSuggestApi.search(parsed.text) }.getOrDefault(emptyList())
+                } else null
+                Triple(t.await(), p?.await(), i?.await().orEmpty())
             }
+            imdbTitles = imdbRes.filter { it.isTv == isTvTab }
+                .filter { f.year == null || it.year.toIntOrNull() == f.year }
             totalPages = titleRes.totalPages ?: 1
             val type = if (isTvTab) "tv" else "movie"
             if (first) {
@@ -501,8 +508,23 @@ class ExploreViewModel : ViewModel() {
         val media = hits.mapNotNull { h ->
             if (h.mediaType == "movie" || h.mediaType == "tv") h.toMediaItem() else null
         }
+        // IMDb suggestions do not include all metadata used by advanced filters. Add them only
+        // when those filters are not active, and avoid duplicating a TMDB title/year result.
+        val imdbExtras = if (first && f.genre == null && f.country == null && f.minRating == 0) {
+            imdbTitles.filter { candidate ->
+                val candidateTitle = candidate.title.lowercase().filter { it.isLetterOrDigit() }
+                media.none { existing ->
+                    val existingTitle = existing.title.lowercase().filter { it.isLetterOrDigit() }
+                    existingTitle == candidateTitle &&
+                        (existing.year.isBlank() || candidate.year.isBlank() || existing.year == candidate.year)
+                }
+            }.distinctBy { candidate ->
+                candidate.title.lowercase().filter { it.isLetterOrDigit() } + "|" + candidate.year
+            }
+        } else emptyList()
+        val firstPageMedia = media + imdbExtras
         _state.update { cur ->
-            val merged = if (first) media else cur.results + media.filter { n -> cur.results.none { o -> o.key == n.key } }
+            val merged = if (first) firstPageMedia else cur.results + media.filter { n -> cur.results.none { o -> o.key == n.key } }
             cur.copy(
                 results = merged,
                 people = if (first) people else cur.people,
