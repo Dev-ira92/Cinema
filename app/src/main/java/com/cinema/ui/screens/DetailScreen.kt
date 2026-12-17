@@ -274,6 +274,15 @@ fun DetailScreen(
     val seasons = if (item.isTv) details?.numberOfSeasons?.takeIf { it > 0 }?.let { "$it فصل" } else null
     val genres  = details?.genres.orEmpty().mapNotNull { it.name }
         .ifEmpty { item.genre.split(",").map { it.trim() }.filter { it.isNotBlank() } }
+    val trailer = remember(details) {
+        details?.videos?.results.orEmpty()
+            .filter { it.site.equals("YouTube", ignoreCase = true) && !it.key.isNullOrBlank() }
+            .sortedWith(compareByDescending<com.cinema.data.api.TmdbVideo> { it.type.equals("Trailer", true) }
+                .thenByDescending { it.official == true })
+            .firstOrNull()
+    }
+    val originalTitle = (details?.originalTitle ?: details?.originalName)
+        ?.takeIf { it.isNotBlank() && !it.equals(item.title, ignoreCase = true) }
 
     val heroHeight = (LocalConfiguration.current.screenHeightDp * 0.52f).coerceIn(300f, 480f).dp
     val heroUrl = remember(item.posterUrl) { item.posterUrl?.replace("/w342/", "/w780/") }
@@ -523,6 +532,20 @@ fun DetailScreen(
                     onClick = { sheetTab = 0; showDownload = true },
                     modifier = Modifier.fillMaxWidth()
                 )
+                trailer?.let { video ->
+                    GlassButton(
+                        text = "تماشای تریلر${video.name?.takeIf { it.isNotBlank() }?.let { " · $it" } ?: ""}",
+                        icon = Icons.Rounded.PlayArrow,
+                        style = GlassButtonStyle.Glass,
+                        height = 48.dp,
+                        onClick = {
+                            val url = "https://www.youtube.com/watch?v=${video.key}"
+                            runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
+                                .onFailure { Toast.makeText(context, "امکان بازکردن تریلر وجود ندارد.", Toast.LENGTH_SHORT).show() }
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
 
                 if (genres.isNotEmpty()) {
                     Row(
@@ -550,6 +573,34 @@ fun DetailScreen(
                                 style = MaterialTheme.typography.bodyLarge.copy(textDirection = TextDirection.Content),
                                 modifier = Modifier.fillMaxWidth()
                             )
+                        }
+
+                        val metadata = listOfNotNull(
+                            originalTitle?.let { "عنوان اصلی: $it" },
+                            details.status?.takeIf { it.isNotBlank() }?.let { "وضعیت: $it" },
+                            details.productionCountries.orEmpty().mapNotNull { it.name?.takeIf(String::isNotBlank) }
+                                .takeIf { it.isNotEmpty() }?.joinToString("، ")?.let { "کشور: $it" },
+                            details.productionCompanies.orEmpty().mapNotNull { it.name?.takeIf(String::isNotBlank) }
+                                .distinct().take(4).takeIf { it.isNotEmpty() }?.joinToString("، ")?.let { "شرکت سازنده: $it" },
+                            details.spokenLanguages.orEmpty().mapNotNull { (it.englishName ?: it.name)?.takeIf(String::isNotBlank) }
+                                .distinct().takeIf { it.isNotEmpty() }?.joinToString("، ")?.let { "زبان‌ها: $it" },
+                            details.voteCount?.takeIf { it > 0 }?.let { "تعداد رأی‌ها: $it" },
+                            details.budget?.takeIf { it > 0 }?.let { "بودجه: ${String.format(Locale.US, "%,d", it)} دلار" },
+                            details.revenue?.takeIf { it > 0 }?.let { "فروش: ${String.format(Locale.US, "%,d", it)} دلار" }
+                        )
+                        if (metadata.isNotEmpty()) {
+                            GlassPanel {
+                                GlassSectionHeader("اطلاعات تکمیلی")
+                                Spacer(Modifier.height(8.dp))
+                                metadata.forEach { line ->
+                                    Text(
+                                        text = line,
+                                        color = CinemaMuted,
+                                        style = MaterialTheme.typography.bodySmall.copy(textDirection = TextDirection.Content),
+                                        modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp)
+                                    )
+                                }
+                            }
                         }
 
                         val overview = state.overview
