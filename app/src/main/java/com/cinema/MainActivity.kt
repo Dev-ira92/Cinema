@@ -88,7 +88,7 @@ private const val ROUTE_COLLECTION = "collection?id={id}&name={name}"
 private const val ROUTE_DETAIL   =
     "detail?imdb={imdb}&tmdb={tmdb}&tv={tv}&title={title}" +
     "&year={year}&poster={poster}&rating={rating}&genre={genre}"
-private const val ROUTE_PLAYER   = "player?url={url}&title={title}"
+private const val ROUTE_PLAYER   = "player?url={url}&title={title}&tmdb={tmdb}&tv={tv}&season={season}&episode={episode}"
 private const val ROUTE_PERSON   = "person?id={id}&name={name}"
 private fun stringArg(name: String): NamedNavArgument =
     navArgument(name) { type = NavType.StringType; defaultValue = "" }
@@ -274,10 +274,11 @@ fun CinemaNavigation() {
                 DetailScreen(
                     item          = item,
                     onBack        = { navController.popBackStack() },
-                    onPlay        = { url, title ->
+                    onPlay        = { url, title, tmdbId, isTv, season, episode ->
                         com.cinema.data.WatchHistory.record(context, item, title)
                         navController.navigate(
-                            "player?url=${Uri.encode(url)}&title=${Uri.encode(title)}"
+                            "player?url=${Uri.encode(url)}&title=${Uri.encode(title)}" +
+                                "&tmdb=${Uri.encode(tmdbId)}&tv=$isTv&season=$season&episode=$episode"
                         )
                     },
                     onPersonClick = { id, name ->
@@ -291,11 +292,16 @@ fun CinemaNavigation() {
         // Player
         composable(
             route     = ROUTE_PLAYER,
-            arguments = listOf(stringArg("url"), stringArg("title"))
+            arguments = listOf(stringArg("url"), stringArg("title"), stringArg("tmdb"),
+                stringArg("tv"), stringArg("season"), stringArg("episode"))
         ) { entry ->
             PlayerScreen(
                 url   = entry.arguments?.getString("url").orEmpty(),
                 title = entry.arguments?.getString("title").orEmpty(),
+                tmdbId = entry.arguments?.getString("tmdb").orEmpty(),
+                isTv = entry.arguments?.getString("tv") == "true",
+                season = entry.arguments?.getString("season")?.toIntOrNull(),
+                episode = entry.arguments?.getString("episode")?.toIntOrNull(),
                 onBack = { navController.popBackStack() }
             )
         }
