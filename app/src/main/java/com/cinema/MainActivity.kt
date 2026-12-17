@@ -88,7 +88,9 @@ private const val ROUTE_COLLECTION = "collection?id={id}&name={name}"
 private const val ROUTE_DETAIL   =
     "detail?imdb={imdb}&tmdb={tmdb}&tv={tv}&title={title}" +
     "&year={year}&poster={poster}&rating={rating}&genre={genre}"
-private const val ROUTE_PLAYER   = "player?url={url}&title={title}&tmdb={tmdb}&tv={tv}&season={season}&episode={episode}"
+private const val ROUTE_PLAYER   = "player?url={url}&title={title}&tmdb={tmdb}&tv={tv}&season={season}&episode={episode}&internal={internal}"
+private const val ROUTE_INTERNAL = "internal"
+private const val ROUTE_INTERNAL_DETAIL = "internal_detail?id={id}&series={series}&title={title}"
 private const val ROUTE_PERSON   = "person?id={id}&name={name}"
 private fun stringArg(name: String): NamedNavArgument =
     navArgument(name) { type = NavType.StringType; defaultValue = "" }
@@ -168,7 +170,42 @@ fun CinemaNavigation() {
                 onCollectionClick = { id, name -> navController.navigate("collection?id=$id&name=${Uri.encode(name)}") },
                 onBrowse        = { kind, isTv, id, min, name -> navController.navigate(browseRoute(kind, isTv, id, min, name)) },
                 onSettingsClick = { navController.navigate(ROUTE_SETTINGS) },
-                onAccountClick  = { navController.navigate(ROUTE_ACCOUNT) }
+                onAccountClick  = { navController.navigate(ROUTE_ACCOUNT) },
+                onInternalServerClick = { navController.navigate(ROUTE_INTERNAL) }
+            )
+        }
+
+        // CCloud-backed Internal Server. UI and player remain Cinema-native.
+        composable(ROUTE_INTERNAL) {
+            com.cinema.ui.screens.InternalServerScreen(
+                onGlobalClick = { navController.popBackStack(ROUTE_HOME, false) },
+                onMediaClick = { item ->
+                    navController.navigate(
+                        "internal_detail?id=${item.id}&series=${item.isSeries}&title=${Uri.encode(item.title)}"
+                    )
+                }
+            )
+        }
+
+        composable(
+            route = ROUTE_INTERNAL_DETAIL,
+            arguments = listOf(
+                navArgument("id") { type = NavType.IntType },
+                navArgument("series") { type = NavType.BoolType; defaultValue = false },
+                stringArg("title")
+            )
+        ) { entry ->
+            com.cinema.ui.screens.InternalDetailScreen(
+                id = entry.arguments?.getInt("id") ?: 0,
+                isSeries = entry.arguments?.getBoolean("series") ?: false,
+                fallbackTitle = entry.arguments?.getString("title").orEmpty(),
+                onBack = { navController.popBackStack() },
+                onPlay = { url, title, isSeries, season, episode ->
+                    navController.navigate(
+                        "player?url=${Uri.encode(url)}&title=${Uri.encode(title)}&tmdb=&tv=$isSeries" +
+                            "&season=${season ?: ""}&episode=${episode ?: ""}&internal=true"
+                    )
+                }
             )
         }
 
@@ -293,7 +330,8 @@ fun CinemaNavigation() {
         composable(
             route     = ROUTE_PLAYER,
             arguments = listOf(stringArg("url"), stringArg("title"), stringArg("tmdb"),
-                stringArg("tv"), stringArg("season"), stringArg("episode"))
+                stringArg("tv"), stringArg("season"), stringArg("episode"),
+                navArgument("internal") { type = NavType.BoolType; defaultValue = false })
         ) { entry ->
             PlayerScreen(
                 url   = entry.arguments?.getString("url").orEmpty(),
@@ -302,6 +340,7 @@ fun CinemaNavigation() {
                 isTv = entry.arguments?.getString("tv") == "true",
                 season = entry.arguments?.getString("season")?.toIntOrNull(),
                 episode = entry.arguments?.getString("episode")?.toIntOrNull(),
+                allowExternalUrl = entry.arguments?.getBoolean("internal") == true,
                 onBack = { navController.popBackStack() }
             )
         }
