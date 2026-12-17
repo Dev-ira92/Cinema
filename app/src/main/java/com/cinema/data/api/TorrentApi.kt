@@ -138,7 +138,8 @@ object TorrentApi {
                 !(pickRules.camReleaseMode == AppPrefs.CAM_MODE_EXCLUDE && option.warnings.any { it.contains("پرده‌ای") }) &&
                     (pickRules.maximumSizeGb <= 0 || option.sizeBytes <= 0L || option.sizeBytes <= pickRules.maximumSizeGb.toLong() * 1024L * 1024L * 1024L) &&
                     (pickRules.minimumSizeGb <= 0 || option.sizeBytes <= 0L || option.sizeBytes >= pickRules.minimumSizeGb.toLong() * 1024L * 1024L * 1024L) &&
-                    (pickRules.blockedReleaseGroups.split(Regex("[,;\n]" )).map { it.trim() }.filter { it.isNotEmpty() }.none { it.equals(option.releaseGroup, ignoreCase = true) }) &&
+                    (pickRules.blockedReleaseGroups.split(Regex("[,;\n]")).map { it.trim() }.filter { it.isNotEmpty() }.none { it.equals(option.releaseGroup, ignoreCase = true) }) &&
+                    (pickRules.blockedKeywords.split(Regex("[,;\n]")).map { it.trim() }.filter { it.isNotEmpty() }.none { keyword -> option.title.contains(keyword, ignoreCase = true) }) &&
                     (pickRules.hdrMode != AppPrefs.HDR_MODE_REQUIRE_HDR || option.hdr.isNotBlank()) &&
                     (pickRules.hdrMode != AppPrefs.HDR_MODE_REQUIRE_DV || option.hdr == "Dolby Vision")
             }
@@ -768,10 +769,21 @@ object TorrentApi {
         return markers.firstOrNull { (_, regex) -> regex.containsMatchIn(value) }?.first ?: "unknown"
     }
 
+    /**
+     * Prefer the torrent info-hash. Without it, create a normalized title fingerprint
+     * that ignores common technical tags and trailing release-group labels.
+     */
     private fun dedupeKey(option: TorrentOption): String {
         val hash = Regex("(?i)btih:([a-f0-9]{32,40})").find(option.magnet)?.groupValues?.getOrNull(1)
-        return hash?.lowercase(Locale.ROOT)
-            ?: option.title.lowercase(Locale.ROOT).replace(Regex("[^\\p{L}\\p{N}]"), "")
+        if (!hash.isNullOrBlank()) return "hash:${hash.lowercase(Locale.ROOT)}"
+
+        var title = option.title.uppercase(Locale.ROOT).trim()
+        title = title.replace(Regex("\\[[^]]{1,60}]"), " ")
+        title = title.replace(Regex("\\((?:2160P|1080P|720P|4K|WEB[- .]?DL|BLURAY|BRRIP|HDR10?\\+?|DOLBY[ ._-]?VISION|REMUX|X26[45]|H\\.?26[45]|HEVC|AV1|AAC|DTS|DDP?5?\\.?1|ATMOS)[^)]*\\)"), " ")
+        title = title.replace(Regex("\\b(2160P|1080[PI]?|720[PI]?|480[PI]?|4K|UHD|WEB[- .]?DL|WEBRIP|BLURAY|BRRIP|BDRIP|HDR10?\\+?|DOLBY[ ._-]?VISION|REMUX|X26[45]|H\\.?26[45]|HEVC|AV1|AAC|DTS|DDP?5?\\.?1|ATMOS|PROPER|REPACK|EXTENDED|UNRATED|LIMITED|MULTI|DUAL)\\b"), " ")
+        title = title.replace(Regex("-[A-Z0-9][A-Z0-9._-]{1,24}$"), " ")
+        val normalized = title.replace(Regex("[^\\p{L}\\p{N}]"), "")
+        return "title:${normalized.ifBlank { option.title.lowercase(Locale.ROOT).replace(Regex("[^\\p{L}\\p{N}]"), "") }}"
     }
 
     private fun magnet(hash: String, name: String): String = buildString {
