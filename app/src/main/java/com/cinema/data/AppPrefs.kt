@@ -232,10 +232,24 @@ object AppPrefs {
     }
 
     /** Last chosen play source: index in Server2.servers, or servers.size = torrent. */
-    fun playSource(context: Context): Int = prefs(context).getInt(KEY_SOURCE, 0).coerceIn(0, 20)
+    fun playSource(context: Context): Int {
+        val p = prefs(context)
+        val version = p.getInt("play_source_order_version", 0)
+        if (version < 1) {
+            // Previous order: Vidfast, Cinezo, VAPLayer, Torrent.
+            // New order inserts VidLink at the front; keep the user's old selection.
+            val migrated = if (!p.contains(KEY_SOURCE)) 0 else when (val old = p.getInt(KEY_SOURCE, 0)) {
+                0 -> 1; 1 -> 2; 2 -> 3; 3 -> 4; else -> old.coerceIn(0, 20)
+            }
+            p.edit().putInt(KEY_SOURCE, migrated).putInt("play_source_order_version", 1).apply()
+            return migrated
+        }
+        return p.getInt(KEY_SOURCE, 0).coerceIn(0, 20)
+    }
 
     fun setPlaySource(context: Context, v: Int) {
-        prefs(context).edit().putInt(KEY_SOURCE, v.coerceIn(0, 20)).apply()
+        prefs(context).edit().putInt(KEY_SOURCE, v.coerceIn(0, 20))
+            .putInt("play_source_order_version", 1).apply()
     }
 
     // ── App language (whole UI) ───────────────────────────────────────────
