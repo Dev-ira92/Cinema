@@ -500,12 +500,26 @@ private fun TorrentTab(
                     color = CinemaHint, style = MaterialTheme.typography.bodySmall,
                     modifier = Modifier.padding(top = 3.dp)
                 )
-                if (failed.isNotEmpty()) {
+                if (responding.isNotEmpty()) {
                     Text(
-                        "منابع موقتاً در دسترس نیستند: ${failed.joinToString { it.source }}",
+                        "زمان پاسخ منابع: ${responding.joinToString(" · ") { "${it.source} ${it.durationMs}ms" }}",
                         color = CinemaHint, style = MaterialTheme.typography.bodySmall,
                         modifier = Modifier.padding(top = 3.dp)
                     )
+                }
+                if (failed.isNotEmpty()) {
+                    Text(
+                        "گزارش خطای منابع:",
+                        color = CinemaHint, style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.padding(top = 5.dp)
+                    )
+                    failed.forEach { source ->
+                        Text(
+                            "• ${source.source}: ${source.error ?: "خطای نامشخص"} (${source.durationMs}ms)",
+                            color = CinemaHint, style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.padding(top = 2.dp)
+                        )
+                    }
                 }
             }
             if (options.isEmpty()) {
