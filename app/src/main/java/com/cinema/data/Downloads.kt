@@ -35,6 +35,7 @@ import java.io.FileOutputStream
 import java.io.OutputStream
 import java.net.URI
 import java.util.concurrent.TimeUnit
+import java.util.UUID
 import javax.crypto.Cipher
 import javax.crypto.spec.IvParameterSpec
 import javax.crypto.spec.SecretKeySpec
@@ -105,20 +106,30 @@ object HlsDownloader {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var job: Job? = null
-    private data class QueuedDownload(val context: Context, val variant: HlsVariant, val title: String)
+    data class QueueItem(val id: String, val title: String, val quality: String)
+    private data class QueuedDownload(
+        val context: Context,
+        val variant: HlsVariant,
+        val title: String,
+        val id: String = UUID.randomUUID().toString()
+    )
     private val queue = ArrayDeque<QueuedDownload>()
     @Volatile private var activeRequest: QueuedDownload? = null
     @Volatile private var queueRestoreAttempted = false
     private const val QUEUE_PREFS = "cinema_hls_download_queue"
     private const val QUEUE_KEY = "pending_items"
+    private val _queueItems = MutableStateFlow<List<QueueItem>>(emptyList())
+    /** Waiting HLS items, in their current execution order. */
+    val queueItems: StateFlow<List<QueueItem>> = _queueItems.asStateFlow()
     private val _queueTitles = MutableStateFlow<List<String>>(emptyList())
-    /** Titles waiting behind the active HLS download, in execution order. */
+    /** Backward-compatible title-only view of the waiting queue. */
     val queueTitles: StateFlow<List<String>> = _queueTitles.asStateFlow()
 
     private fun publishQueue() {
-        val titles = queue.map { it.title }
-        _queueTitles.value = titles
-        _state.value = _state.value?.copy(queued = titles.size)
+        val items = queue.map { QueueItem(it.id, it.title, it.variant.label) }
+        _queueItems.value = items
+        _queueTitles.value = items.map { it.title }
+        _state.value = _state.value?.copy(queued = items.size)
     }
 
     /** Persists the active item first, followed by waiting items, so a process restart can resume the queue. */
@@ -131,6 +142,7 @@ object HlsDownloader {
         }
         pending.forEach { item ->
             items.put(JSONObject().apply {
+                put("id", item.id)
                 put("title", item.title)
                 put("label", item.variant.label)
                 put("bandwidth", item.variant.bandwidth)
@@ -159,7 +171,14 @@ object HlsDownloader {
                     item.optString("label", "اصلی"), item.optLong("bandwidth"),
                     videoUrl, audioUrl, item.optLong("estBytes")
                 )
-                queue.addLast(QueuedDownload(context.applicationContext, variant, item.optString("title", "video")))
+                queue.addLast(
+                    QueuedDownload(
+                        context.applicationContext,
+                        variant,
+                        item.optString("title", "video"),
+                        item.optString("id").takeIf { it.isNotBlank() } ?: UUID.randomUUID().toString()
+                    )
+                )
             }
             if (queue.isNotEmpty()) {
                 val first = queue.removeFirst()
@@ -222,6 +241,46 @@ object HlsDownloader {
                 publishQueue()
                 persistQueueLocked()
             }
+        }
+    }
+
+    /** Moves a waiting item one position up (-1) or down (+1) in execution order. */
+    fun moveQueued(index: Int, direction: Int) {
+        if (direction != -1 && direction != 1) return
+        synchronized(queue) {
+            val target = index + direction
+            if (index !in queue.indices || target !in queue.indices) return
+            val items = queue.toMutableList()
+            val item = items.removeAt(index)
+            items.add(target, item)
+            queue.clear()
+            queue.addAll(items)
+            publishQueue()
+            persistQueueLocked()
+        }
+    }
+
+    /** Moves a waiting item to the front so it starts immediately after the active item. */
+    fun prioritizeQueued(index: Int) {
+        synchronized(queue) {
+            if (index !in queue.indices || index == 0) return
+            val items = queue.toMutableList()
+            val item = items.removeAt(index)
+            items.add(0, item)
+            queue.clear()
+            queue.addAll(items)
+            publishQueue()
+            persistQueueLocked()
+        }
+    }
+
+    /** Removes a set of waiting items by stable ID, without changing the active download. */
+    fun removeQueuedItems(ids: Set<String>) {
+        if (ids.isEmpty()) return
+        synchronized(queue) {
+            queue.removeAll { it.id in ids }
+            publishQueue()
+            persistQueueLocked()
         }
     }
 
