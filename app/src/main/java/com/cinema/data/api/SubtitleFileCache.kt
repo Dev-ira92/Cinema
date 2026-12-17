@@ -9,6 +9,7 @@ import java.nio.charset.CodingErrorAction
 import java.nio.charset.Charset
 import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
+import com.cinema.data.AppPrefs
 
 /** Downloads remote subtitle text once, fixes its character encoding, converts it to WebVTT,
  * and keeps a local copy so playback does not depend on a subtitle host staying online. */
@@ -31,7 +32,8 @@ object SubtitleFileCache {
     ): Cached? = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
         runCatching {
             if (!url.startsWith("https://") && !url.startsWith("http://")) return@withContext null
-            val key = "$url|$formatHint"
+            val offsetMs = AppPrefs.subtitleDelayMs(context)
+            val key = "$url|$formatHint|$offsetMs"
             val digest = MessageDigest.getInstance("SHA-256").digest(key.toByteArray())
                 .joinToString("") { "%02x".format(it) }
             val dir = File(context.cacheDir, "subtitle_files").apply { mkdirs() }
@@ -52,7 +54,7 @@ object SubtitleFileCache {
                     val fmt = formatHint.ifBlank {
                         url.substringBefore('?').substringBefore('#').substringAfterLast('.', "srt")
                     }
-                    SubtitleConverter.toVtt(raw, fmt) ?: return@withContext null
+                    SubtitleConverter.toVtt(raw, fmt, offsetMs) ?: return@withContext null
                 }
                 val temp = File(dir, "$digest.tmp")
                 temp.writeText(vtt, Charsets.UTF_8)

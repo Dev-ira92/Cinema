@@ -29,15 +29,35 @@ object SubtitleConverter {
         return Charset.forName("windows-1256").decode(ByteBuffer.wrap(bytes)).toString()
     }
 
-    fun toVtt(raw: String, format: String): String? {
+    fun toVtt(raw: String, format: String, offsetMs: Int = 0): String? {
         val text = raw.removePrefix("\uFEFF").replace("\u0000", "")
             .replace("\r\n", "\n").replace("\r", "\n").trim()
         if (text.isEmpty()) return null
         val ext = format.substringBefore(';').substringAfterLast('.').lowercase()
-        return when {
+        val converted = when {
             text.startsWith("WEBVTT") -> text
             ext == "ass" || ext == "ssa" || text.contains("[Events]", ignoreCase = true) -> assToVtt(text)
             else -> srtToVtt(text)
+        } ?: return null
+        return if (offsetMs == 0) converted else shiftVttTimes(converted, offsetMs)
+    }
+
+    /** Positive offset delays cues; negative offset advances them. */
+    private fun shiftVttTimes(vtt: String, offsetMs: Int): String {
+        val timeLine = Regex("(?m)^(\\d{2,}:\\d{2}:\\d{2}\\.\\d{3})\\s+-->\\s+(\\d{2,}:\\d{2}:\\d{2}\\.\\d{3})(.*)$")
+        fun shift(stamp: String): String {
+            val parts = stamp.split(Regex("[:.]"))
+            if (parts.size != 4) return stamp
+            val total = (((parts[0].toLong() * 60 + parts[1].toLong()) * 60 + parts[2].toLong()) * 1000 + parts[3].toLong() + offsetMs)
+                .coerceAtLeast(0L)
+            val h = total / 3_600_000
+            val m = (total % 3_600_000) / 60_000
+            val sec = (total % 60_000) / 1000
+            val ms = total % 1000
+            return "%02d:%02d:%02d.%03d".format(h, m, sec, ms)
+        }
+        return timeLine.replace(vtt) { m ->
+            "${shift(m.groupValues[1])} --> ${shift(m.groupValues[2])}${m.groupValues[3]}"
         }
     }
 
