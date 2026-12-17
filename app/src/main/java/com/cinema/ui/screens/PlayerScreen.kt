@@ -1936,6 +1936,10 @@ private fun CompatWebPlayer(
         val act = activity
         if (customView == null || act == null) return@DisposableEffect onDispose { }
         val previousOrientation = act.requestedOrientation
+        // Let the custom player view extend into the status/navigation-bar areas.
+        // The bars are hidden below, so this prevents an unused inset band around the video.
+        act.window.decorView.setBackgroundColor(android.graphics.Color.BLACK)
+        WindowCompat.setDecorFitsSystemWindows(act.window, false)
         act.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
         WindowCompat.getInsetsController(act.window, act.window.decorView).apply {
             systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
@@ -1945,6 +1949,8 @@ private fun CompatWebPlayer(
             act.requestedOrientation = previousOrientation
             WindowCompat.getInsetsController(act.window, act.window.decorView)
                 .show(WindowInsetsCompat.Type.systemBars())
+            // Restore the app's normal edge/inset behavior after leaving provider fullscreen.
+            WindowCompat.setDecorFitsSystemWindows(act.window, true)
         }
     }
 
@@ -2019,10 +2025,10 @@ private fun CompatWebPlayer(
                                 callback?.onCustomViewHidden()
                                 return
                             }
-                            // Some providers send duplicate fullscreen callbacks; close the old one safely.
-                            if (customView != null) {
-                                customCallback?.onCustomViewHidden()
-                            }
+                            // Ignore duplicate enter-fullscreen callbacks instead of firing a stale
+                            // callback that could immediately close the newly requested view.
+                            if (customView != null) return
+                            (view.parent as? android.view.ViewGroup)?.removeView(view)
                             view.layoutParams = android.view.ViewGroup.LayoutParams(
                                 android.view.ViewGroup.LayoutParams.MATCH_PARENT,
                                 android.view.ViewGroup.LayoutParams.MATCH_PARENT
