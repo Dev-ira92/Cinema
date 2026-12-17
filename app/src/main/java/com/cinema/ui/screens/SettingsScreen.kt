@@ -463,6 +463,10 @@ private fun TrackersPage() {
     }
 
     var pickRules by remember { mutableStateOf(AppPrefs.pickRules(context)) }
+    var showPreferredGroupsDialog by remember { mutableStateOf(false) }
+    var showBlockedGroupsDialog by remember { mutableStateOf(false) }
+    var preferredGroupsDraft by remember { mutableStateOf(pickRules.preferredReleaseGroups) }
+    var blockedGroupsDraft by remember { mutableStateOf(pickRules.blockedReleaseGroups) }
     GlassSettingsGroup("قوانین انتخاب هوشمند (Pick Rules)") {
         Text("قوانین زیر روی امتیازدهی و فیلتر نتایج تورنت اعمال می‌شوند و پس از خروج از برنامه باقی می‌مانند.",
             color = CinemaHint, style = MaterialTheme.typography.bodySmall,
@@ -497,8 +501,38 @@ private fun TrackersPage() {
             value = if (pickRules.maximumSizeGb == 0) "بدون محدودیت" else "${pickRules.maximumSizeGb} GB", onClick = {
                 val values = listOf(0, 2, 5, 10, 20, 50, 100)
                 val next = values[(values.indexOf(pickRules.maximumSizeGb) + 1).mod(values.size)]
-                pickRules = pickRules.copy(maximumSizeGb = next); AppPrefs.setPickRules(context, pickRules)
+                pickRules = pickRules.copy(
+                    maximumSizeGb = next,
+                    minimumSizeGb = if (next > 0 && pickRules.minimumSizeGb > next) next else pickRules.minimumSizeGb
+                ); AppPrefs.setPickRules(context, pickRules)
             }
+        )
+        GlassSettingsDivider()
+        GlassSettingsRow(
+            icon = Icons.Rounded.Storage, title = "حداقل حجم فایل",
+            subtitle = "فایل‌های کوچک‌تر از این مقدار حذف می‌شوند؛ حجم نامشخص حفظ می‌شود",
+            value = if (pickRules.minimumSizeGb == 0) "بدون محدودیت" else "${pickRules.minimumSizeGb} GB", onClick = {
+                val values = listOf(0, 1, 2, 5)
+                val next = values[(values.indexOf(pickRules.minimumSizeGb).coerceAtLeast(0) + 1) % values.size]
+                pickRules = pickRules.copy(
+                    minimumSizeGb = next,
+                    maximumSizeGb = if (pickRules.maximumSizeGb > 0 && pickRules.maximumSizeGb < next) next else pickRules.maximumSizeGb
+                ); AppPrefs.setPickRules(context, pickRules)
+            }
+        )
+        GlassSettingsDivider()
+        GlassSettingsRow(
+            icon = Icons.Rounded.Star, title = "گروه‌های انتشار ترجیحی",
+            subtitle = "نام گروه‌ها را با ویرگول جدا کن؛ نسخه‌های این گروه‌ها امتیاز بیشتری می‌گیرند",
+            value = pickRules.preferredReleaseGroups.ifBlank { "بدون ترجیح" },
+            onClick = { preferredGroupsDraft = pickRules.preferredReleaseGroups; showPreferredGroupsDialog = true }
+        )
+        GlassSettingsDivider()
+        GlassSettingsRow(
+            icon = Icons.Rounded.Delete, title = "گروه‌های انتشار مسدود",
+            subtitle = "نسخه‌های گروه‌های واردشده از نتایج حذف می‌شوند؛ گروه نامشخص حذف نمی‌شود",
+            value = pickRules.blockedReleaseGroups.ifBlank { "هیچ‌کدام" },
+            onClick = { blockedGroupsDraft = pickRules.blockedReleaseGroups; showBlockedGroupsDialog = true }
         )
         GlassSettingsDivider()
         GlassSettingsRow(
@@ -584,6 +618,50 @@ private fun TrackersPage() {
                 AppPrefs.setPickRules(context, pickRules)
             }
         )
+    }
+    if (showPreferredGroupsDialog) {
+        GlassDialog(
+            onDismiss = { showPreferredGroupsDialog = false },
+            title = "گروه‌های انتشار ترجیحی",
+            dismissLabel = "انصراف",
+            confirmLabel = "ذخیره",
+            onConfirm = {
+                pickRules = pickRules.copy(preferredReleaseGroups = preferredGroupsDraft.trim())
+                AppPrefs.setPickRules(context, pickRules)
+                showPreferredGroupsDialog = false
+            }
+        ) {
+            OutlinedTextField(
+                value = preferredGroupsDraft,
+                onValueChange = { preferredGroupsDraft = it.take(500) },
+                modifier = Modifier.fillMaxWidth(),
+                label = { androidx.compose.material3.Text("مثلاً گروه‌های معتبر") },
+                placeholder = { androidx.compose.material3.Text("GROUP1, GROUP2, GROUP3") },
+                minLines = 2
+            )
+        }
+    }
+    if (showBlockedGroupsDialog) {
+        GlassDialog(
+            onDismiss = { showBlockedGroupsDialog = false },
+            title = "گروه‌های انتشار مسدود",
+            dismissLabel = "انصراف",
+            confirmLabel = "ذخیره",
+            onConfirm = {
+                pickRules = pickRules.copy(blockedReleaseGroups = blockedGroupsDraft.trim())
+                AppPrefs.setPickRules(context, pickRules)
+                showBlockedGroupsDialog = false
+            }
+        ) {
+            OutlinedTextField(
+                value = blockedGroupsDraft,
+                onValueChange = { blockedGroupsDraft = it.take(500) },
+                modifier = Modifier.fillMaxWidth(),
+                label = { androidx.compose.material3.Text("گروه‌هایی که نمی‌خواهی") },
+                placeholder = { androidx.compose.material3.Text("GROUP1, GROUP2, GROUP3") },
+                minLines = 2
+            )
+        }
     }
 }
 
