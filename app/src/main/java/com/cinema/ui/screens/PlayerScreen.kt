@@ -539,7 +539,7 @@ private fun PlayerContent(
                 val se = tmdbMatch.groupValues[3].toIntOrNull()
                 val ep = tmdbMatch.groupValues[4].toIntOrNull()
                 listOf(AppPrefs.subtitleLang(context), "en").filter { it.isNotBlank() }.distinct()
-                    .flatMap { l -> com.cinema.data.api.WyzieApi.search(id, se, ep, l).take(2) }
+                    .flatMap { l -> com.cinema.data.api.WyzieApi.search(id, se, ep, l, title).take(2) }
             } ?: emptyList()
 
             val prefLang = langKey(AppPrefs.subtitleLang(context))
