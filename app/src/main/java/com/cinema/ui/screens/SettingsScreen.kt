@@ -716,15 +716,33 @@ private fun pickLanguageLabel(code: String): String = when (code) {
 @Composable
 private fun PlaybackPage() {
     val context = LocalContext.current
-    var speed by remember { mutableStateOf(AppPrefs.playbackSpeed(context)) }
-    var autoPlay by remember { mutableStateOf(AppPrefs.autoPlay(context)) }
-    var gesture by remember { mutableStateOf(AppPrefs.gestureSeek(context)) }
-    var seekSec by remember { mutableStateOf(AppPrefs.seekSeconds(context)) }
-    var remaining by remember { mutableStateOf(AppPrefs.showRemaining(context)) }
-    var autoFull by remember { mutableStateOf(AppPrefs.autoFullscreen(context)) }
+    var source by rememberSaveable { mutableStateOf("global") }
+    var speed by remember(source) { mutableStateOf(AppPrefs.playbackSpeed(context, source)) }
+    var subtitleLang by remember(source) { mutableStateOf(AppPrefs.subtitleLang(context, source)) }
+    var autoPlay by remember(source) { mutableStateOf(AppPrefs.autoPlay(context, source)) }
+    var gesture by remember(source) { mutableStateOf(AppPrefs.gestureSeek(context, source)) }
+    var seekSec by remember(source) { mutableStateOf(AppPrefs.seekSeconds(context, source)) }
+    var remaining by remember(source) { mutableStateOf(AppPrefs.showRemaining(context, source)) }
+    var autoFull by remember(source) { mutableStateOf(AppPrefs.autoFullscreen(context, source)) }
     var showSpeed by remember { mutableStateOf(false) }
+    var showSubtitle by remember { mutableStateOf(false) }
+
+    GlassSettingsGroup("پروفایل تنظیمات پخش") {
+        Text("تنظیمات هر سرور جداگانه ذخیره می‌شود.", color = CinemaHint,
+            style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            GlassChip("Global Server", source == "global", { source = "global" })
+            GlassChip("Internal Server", source == "internal", { source = "internal" })
+        }
+    }
 
     GlassSettingsGroup("پخش‌کننده") {
+        GlassSettingsRow(
+            icon = Icons.Rounded.Subtitles, title = "زبان زیرنویس", subtitle = "زبان پیش‌فرض همین سرور",
+            value = AppPrefs.subtitleLanguages.firstOrNull { it.code == subtitleLang }?.label?.ifBlank { "خاموش" }.orEmpty(),
+            onClick = { showSubtitle = true }
+        )
+        GlassSettingsDivider()
         GlassSettingsRow(
             icon = Icons.Rounded.Speed, title = "سرعت پیش‌فرض", subtitle = "سرعت شروع هر ویدیو",
             value = AppPrefs.playbackSpeeds.firstOrNull { it.value == speed }?.label.orEmpty(),
@@ -733,40 +751,49 @@ private fun PlaybackPage() {
         GlassSettingsDivider()
         GlassSettingsRow(
             icon = Icons.Rounded.PlayArrow, title = "پخش خودکار", subtitle = "بعد از بارگذاری، ویدیو شروع شود",
-            trailing = { GlassSwitch(autoPlay, { autoPlay = it; AppPrefs.setAutoPlay(context, it) }) },
-            onClick = { autoPlay = !autoPlay; AppPrefs.setAutoPlay(context, autoPlay) }
+            trailing = { GlassSwitch(autoPlay, { autoPlay = it; AppPrefs.setAutoPlay(context, it, source) }) },
+            onClick = { autoPlay = !autoPlay; AppPrefs.setAutoPlay(context, autoPlay, source) }
         )
         GlassSettingsDivider()
         GlassSettingsRow(
             icon = Icons.Rounded.Fullscreen, title = "شروع تمام‌صفحه", subtitle = "پخش‌کننده به‌صورت افقی باز شود",
-            trailing = { GlassSwitch(autoFull, { autoFull = it; AppPrefs.setAutoFullscreen(context, it) }) },
-            onClick = { autoFull = !autoFull; AppPrefs.setAutoFullscreen(context, autoFull) }
+            trailing = { GlassSwitch(autoFull, { autoFull = it; AppPrefs.setAutoFullscreen(context, it, source) }) },
+            onClick = { autoFull = !autoFull; AppPrefs.setAutoFullscreen(context, autoFull, source) }
         )
         GlassSettingsDivider()
         GlassSettingsRow(
             icon = Icons.Rounded.Timer, title = "نمایش زمان باقی‌مانده", subtitle = "به‌جای مدت کل ویدیو",
-            trailing = { GlassSwitch(remaining, { remaining = it; AppPrefs.setShowRemaining(context, it) }) },
-            onClick = { remaining = !remaining; AppPrefs.setShowRemaining(context, remaining) }
+            trailing = { GlassSwitch(remaining, { remaining = it; AppPrefs.setShowRemaining(context, it, source) }) },
+            onClick = { remaining = !remaining; AppPrefs.setShowRemaining(context, remaining, source) }
         )
     }
 
     GlassSettingsGroup("کنترل حرکتی") {
         GlassSettingsRow(
             icon = Icons.Rounded.TouchApp, title = "دو ضربه برای جلو و عقب", subtitle = "دو ضربه روی طرف چپ یا راست تصویر",
-            trailing = { GlassSwitch(gesture, { gesture = it; AppPrefs.setGestureSeek(context, it) }) },
-            onClick = { gesture = !gesture; AppPrefs.setGestureSeek(context, gesture) }
+            trailing = { GlassSwitch(gesture, { gesture = it; AppPrefs.setGestureSeek(context, it, source) }) },
+            onClick = { gesture = !gesture; AppPrefs.setGestureSeek(context, gesture, source) }
         )
         GlassSettingsDivider()
-        GlassSettingsRow(
-            icon = Icons.Rounded.Tune, title = "مقدار جهش", subtitle = "ثانیه‌ها در هر جلو یا عقب رفتن",
-            value = "$seekSec ثانیه"
-        )
+        GlassSettingsRow(icon = Icons.Rounded.Tune, title = "مقدار جهش", subtitle = "ثانیه‌ها در هر جلو یا عقب رفتن", value = "$seekSec ثانیه")
         Row(
             modifier = Modifier.horizontalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             listOf(5, 10, 15, 30).forEach { sec ->
-                GlassChip("$sec ثانیه", seekSec == sec, { seekSec = sec; AppPrefs.setSeekSeconds(context, sec) })
+                GlassChip("$sec ثانیه", seekSec == sec, { seekSec = sec; AppPrefs.setSeekSeconds(context, sec, source) })
+            }
+        }
+    }
+
+    if (showSubtitle) {
+        GlassBottomSheet(onDismiss = { showSubtitle = false }, title = "زبان زیرنویس") {
+            AppPrefs.subtitleLanguages.forEach { lang ->
+                GlassOptionRow(lang.label.ifBlank { "خاموش" }, subtitleLang == lang.code, {
+                    subtitleLang = lang.code
+                    AppPrefs.setSubtitleLang(context, lang.code, source)
+                    showSubtitle = false
+                })
             }
         }
     }
@@ -776,7 +803,7 @@ private fun PlaybackPage() {
             AppPrefs.playbackSpeeds.forEach { s ->
                 GlassOptionRow(s.label, speed == s.value, {
                     speed = s.value
-                    AppPrefs.setPlaybackSpeed(context, s.value)
+                    AppPrefs.setPlaybackSpeed(context, s.value, source)
                     showSpeed = false
                 })
             }

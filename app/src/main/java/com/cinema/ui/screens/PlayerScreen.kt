@@ -370,10 +370,10 @@ private fun PlayerContent(
     val scope     = rememberCoroutineScope()
 
     // Settings
-    val gestureSeek   = remember { AppPrefs.gestureSeek(context) }
-    val seekSec       = remember { AppPrefs.seekSeconds(context) }
-    val showRemaining = remember { AppPrefs.showRemaining(context) }
-    val defaultSpeed  = remember { AppPrefs.playbackSpeed(context) }
+    val gestureSeek   = remember { AppPrefs.gestureSeek(context, progressSource) }
+    val seekSec       = remember { AppPrefs.seekSeconds(context, progressSource) }
+    val showRemaining = remember { AppPrefs.showRemaining(context, progressSource) }
+    val defaultSpeed  = remember { AppPrefs.playbackSpeed(context, progressSource) }
 
     // Player state
     var state       by remember { mutableStateOf<PlayerState>(PlayerState.Extracting) }
@@ -397,7 +397,7 @@ private fun PlayerContent(
 
     // Controls visibility
     var controlsVisible by remember { mutableStateOf(true) }
-    var isFullscreen    by remember { mutableStateOf(AppPrefs.autoFullscreen(context)) }
+    var isFullscreen    by remember { mutableStateOf(AppPrefs.autoFullscreen(context, progressSource)) }
     var isLocked        by remember { mutableStateOf(false) }
     var showSpeedMenu   by remember { mutableStateOf(false) }
     var showTracksMenu  by remember { mutableStateOf(false) }
@@ -405,10 +405,10 @@ private fun PlayerContent(
     var showSubtitleReportDialog by remember { mutableStateOf(false) }
     var menuOpen        by remember { mutableStateOf(false) }   // the hamburger menu with the secondary actions
     var tracksTab       by remember { mutableIntStateOf(2) }    // 0 quality, 1 audio, 2 subtitles
-    var preferredSubtitleLanguage by remember { mutableStateOf(AppPrefs.subtitleLang(context)) }
+    var preferredSubtitleLanguage by remember { mutableStateOf(AppPrefs.subtitleLang(context, progressSource)) }
     // Offset applies to the app-rendered live-translation track; positive values delay it.
     var liveSubtitleDelayMs by remember { mutableIntStateOf(0) }
-    var externalSubtitleDelayMs by remember { mutableIntStateOf(AppPrefs.subtitleDelayMs(context)) }
+    var externalSubtitleDelayMs by remember { mutableIntStateOf(AppPrefs.subtitleDelayMs(context, progressSource)) }
     var repeatOn        by remember { mutableStateOf(false) }
     var showGoTo        by remember { mutableStateOf(false) }
     var resizeIdx       by remember { mutableIntStateOf(0) }   // 0 fit, 1 fill, 2 zoom
@@ -420,9 +420,9 @@ private fun PlayerContent(
 
     val exoPlayer = remember {
         ExoPlayer.Builder(context).build().apply {
-            playWhenReady = AppPrefs.autoPlay(context)
+            playWhenReady = AppPrefs.autoPlay(context, progressSource)
             setPlaybackParameters(PlaybackParameters(defaultSpeed))
-            AppPrefs.subtitleLang(context).takeIf { it.isNotBlank() }?.let { lang ->
+            AppPrefs.subtitleLang(context, progressSource).takeIf { it.isNotBlank() }?.let { lang ->
                 trackSelectionParameters = trackSelectionParameters.buildUpon()
                     .setPreferredTextLanguage(lang)
                     .setSelectUndeterminedTextLanguage(true)
@@ -557,7 +557,7 @@ private fun PlayerContent(
                     tmdbId = resolvedTmdbId,
                     season = resolvedSeason.takeIf { isTv },
                     episode = resolvedEpisode.takeIf { isTv },
-                    lang = langKey(AppPrefs.subtitleLang(context)),
+                    lang = langKey(AppPrefs.subtitleLang(context, progressSource)),
                     release = title
                 )
             }
@@ -577,7 +577,7 @@ private fun PlayerContent(
             // preferred language. TSDB may still return an English fallback track (or a
             // live translation), so checking only tsdb.isEmpty() would hide alternative
             // Persian/English files that the user can select manually.
-            val preferredSubtitleLang = langKey(AppPrefs.subtitleLang(context))
+            val preferredSubtitleLang = langKey(AppPrefs.subtitleLang(context, progressSource))
             val hasPreferredTsdb = preferredSubtitleLang.isNotBlank() &&
                 tsdb.any { langKey(it.lang) == preferredSubtitleLang }
             val wyzie = if (preferredSubtitleLang.isBlank() || hasPreferredTsdb || !hasSubtitleIdentity || direct) emptyList() else withTimeoutOrNull(6_000) {
@@ -592,7 +592,7 @@ private fun PlayerContent(
                     }
             } ?: emptyList()
 
-            val prefLang = langKey(AppPrefs.subtitleLang(context))
+            val prefLang = langKey(AppPrefs.subtitleLang(context, progressSource))
             // External files are normalized and cached locally. This avoids remote subtitle
             // hosts breaking mid-playback and fixes legacy Persian/Arabic text encodings.
             val directExternalConfigs = kotlinx.coroutines.coroutineScope {
@@ -789,7 +789,7 @@ private fun PlayerContent(
                 val textGroups = tracks.groups.filter { it.type == C.TRACK_TYPE_TEXT }
                 if (!autoPicked && textGroups.isNotEmpty()) {
                     autoPicked = true
-                    val pref = langKey(AppPrefs.subtitleLang(context))
+                    val pref = langKey(AppPrefs.subtitleLang(context, progressSource))
                     if (pref.isBlank()) {
                         exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters.buildUpon()
                             .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).build()
@@ -1329,7 +1329,7 @@ private fun PlayerContent(
                                         preferredSubtitleLanguage == code,
                                         {
                                             preferredSubtitleLanguage = code
-                                            AppPrefs.setSubtitleLang(context, code)
+                                            AppPrefs.setSubtitleLang(context, code, progressSource)
                                             exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters.buildUpon()
                                                 .setPreferredTextLanguage(code.takeIf { it.isNotBlank() })
                                                 .setSelectUndeterminedTextLanguage(code.isBlank())
@@ -1368,7 +1368,7 @@ private fun PlayerContent(
                                         externalSubtitleDelayMs == offset,
                                         {
                                             externalSubtitleDelayMs = offset
-                                            AppPrefs.setSubtitleDelayMs(context, offset)
+                                            AppPrefs.setSubtitleDelayMs(context, offset, progressSource)
                                         }
                                     )
                                 }
