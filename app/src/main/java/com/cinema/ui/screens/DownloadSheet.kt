@@ -1,9 +1,5 @@
 package com.cinema.ui.screens
 
-import com.cinema.data.AppPrefs
-import com.cinema.data.api.NaturalLanguageTorrentQuery
-
-import com.cinema.ui.theme.CinemaBorder
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -12,14 +8,15 @@ import android.net.Uri
 import android.widget.Toast
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.ContentCopy
@@ -28,43 +25,47 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import com.cinema.ui.components.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.cinema.data.AppPrefs
 import com.cinema.data.DownloadProgress
 import com.cinema.data.ExtractResult
 import com.cinema.data.HlsDownloader
 import com.cinema.data.StreamExtractor
 import com.cinema.data.StreamInfo
 import com.cinema.data.TorrentStreamer
+import com.cinema.data.enqueueFileDownload
 import com.cinema.data.saveSubtitle
+import com.cinema.data.api.NaturalLanguageTorrentQuery
 import com.cinema.data.api.Server2
 import com.cinema.data.api.TorrentApi
+import com.cinema.data.api.TorrentOption
 import com.cinema.data.api.TorrentSearchResponse
-import com.cinema.data.enqueueFileDownload
 import com.cinema.ui.components.GlassBottomSheet
 import com.cinema.ui.components.GlassButton
 import com.cinema.ui.components.GlassButtonStyle
 import com.cinema.ui.components.GlassChip
+import com.cinema.ui.components.GlassDialog
 import com.cinema.ui.components.GlassIconButton
 import com.cinema.ui.components.GlassLoading
 import com.cinema.ui.components.GlassPanel
 import com.cinema.ui.components.GlassSearchBar
 import com.cinema.ui.components.GlassSegmentedControl
+import com.cinema.ui.components.Text
+import com.cinema.ui.theme.CinemaBorder
 import com.cinema.ui.theme.CinemaGreen
 import com.cinema.ui.theme.CinemaHint
 import com.cinema.ui.theme.CinemaMuted
@@ -72,13 +73,12 @@ import com.cinema.ui.theme.CinemaPrimary
 import com.cinema.ui.theme.CinemaPrimaryLight
 import com.cinema.ui.theme.CinemaRed
 import com.cinema.ui.theme.CinemaText
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
- * "Download link" sheet with three sources:
+ * "Download link" sheet with two sources:
  *  0. Main server  – the real video link of the server that plays the film (extracted on demand),
- *  1. Torrent – stream or download via magnet link.
+ *  1. Torrent      – play (in-app) or download (external torrent app) through one quality popup.
  */
 @Composable
 fun DownloadSheet(
@@ -364,7 +364,30 @@ private fun DownloadStatus(p: DownloadProgress, onPlay: (String, String) -> Unit
     }
 }
 
-// ── Tab 1: torrent (stream / magnet) ──────────────────────────────────────────
+// ── Tab 1: torrent (play / download through one quality popup) ───────────────
+
+/** What the quality popup does with the option the person picks. */
+private enum class TorrentAction { Play, Download }
+
+private val QUALITY_ORDER = listOf("2160p", "1440p", "1080p", "720p", "480p", "360p", "پایین", "نامشخص")
+
+/** Options grouped by quality, best quality first. */
+private fun qualityGroups(options: List<TorrentOption>): List<Pair<String, List<TorrentOption>>> {
+    val grouped = options.groupBy { o ->
+        if (o.resolution in QUALITY_ORDER && o.resolution != "نامشخص") o.resolution else "نامشخص"
+    }
+    return QUALITY_ORDER.mapNotNull { q -> grouped[q]?.let { q to it } }
+}
+
+private fun qualityHeading(quality: String, count: Int): String = when (quality) {
+    "2160p" -> "4K UHD · $count نتیجه"
+    "1440p" -> "QHD 1440p · $count نتیجه"
+    "1080p" -> "Full HD 1080p · $count نتیجه"
+    "720p" -> "HD 720p · $count نتیجه"
+    "480p" -> "SD 480p · $count نتیجه"
+    "360p", "پایین" -> "کیفیت پایین · $count نتیجه"
+    else -> "کیفیت نامشخص · $count نتیجه"
+}
 
 @Composable
 private fun TorrentTab(
@@ -383,6 +406,8 @@ private fun TorrentTab(
     var magnetText by remember { mutableStateOf("") }
     var naturalQueryInput by remember { mutableStateOf("") }
     var naturalQuery by remember { mutableStateOf("") }
+    // Which action the quality popup is opened for (null = popup closed).
+    var picker by remember { mutableStateOf<TorrentAction?>(null) }
     val stream by TorrentStreamer.state.collectAsState()
 
     LaunchedEffect(title, year, isTv, imdbId, season, episode, attempt, naturalQuery) {
@@ -415,6 +440,13 @@ private fun TorrentTab(
     fun play(magnet: String) {
         launched = false
         TorrentStreamer.start(ctx, magnet, title, season, episode)
+    }
+
+    fun download(magnet: String) {
+        val ok = runCatching {
+            ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(magnet)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        }.isSuccess
+        if (!ok) toast(ctx, "برنامه‌ی تورنت نصب نیست. لینک را کپی کنید.")
     }
 
     // ── Streaming status ────────────────────────────────────────────────────
@@ -463,6 +495,7 @@ private fun TorrentTab(
 
     val streaming = stream.phase == TorrentStreamer.Phase.Metadata ||
         stream.phase == TorrentStreamer.Phase.Buffering
+    val options = searchResult?.options.orEmpty()
 
     // Natural-language search: title plus optional year, resolution and HDR/Dolby Vision.
     GlassSearchBar(
@@ -490,7 +523,6 @@ private fun TorrentTab(
         }
         else -> {
             val result = searchResult!!
-            val options = result.options
             val responding = result.sources.filter { it.succeeded }
             val failed = result.sources.filterNot { it.succeeded }
             GlassPanel {
@@ -522,74 +554,72 @@ private fun TorrentTab(
                     }
                 }
             }
+
             if (options.isEmpty()) {
                 Note("در منابع پاسخ‌گو نتیجه‌ای برای این عنوان پیدا نشد. می‌توانی لینک Magnet را دستی وارد کنی.")
             } else {
-                val qualityOrder = listOf("2160p", "1440p", "1080p", "720p", "480p", "360p", "پایین", "نامشخص")
-                val groupedOptions = options.groupBy { option ->
-                    when (option.resolution) {
-                        "2160p", "1440p", "1080p", "720p", "480p", "360p", "پایین" -> option.resolution
-                        else -> "نامشخص"
-                    }
+                // The one place for play and download: the popup lists qualities and asks for the action.
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    GlassButton(
+                        "پخش", { picker = TorrentAction.Play }, icon = Icons.Rounded.PlayArrow,
+                        enabled = !streaming, height = 52.dp, modifier = Modifier.weight(1f)
+                    )
+                    GlassButton(
+                        "دانلود", { picker = TorrentAction.Download }, icon = Icons.Rounded.Download,
+                        style = GlassButtonStyle.Glass, height = 52.dp, modifier = Modifier.weight(1f)
+                    )
                 }
-                qualityOrder.forEach { quality ->
-                    val qualityOptions = groupedOptions[quality].orEmpty()
-                    if (qualityOptions.isNotEmpty()) {
-                        Text(
-                            text = when (quality) {
-                                "2160p" -> "4K UHD · ${qualityOptions.size} نتیجه"
-                                "1440p" -> "QHD 1440p · ${qualityOptions.size} نتیجه"
-                                "1080p" -> "Full HD 1080p · ${qualityOptions.size} نتیجه"
-                                "720p" -> "HD 720p · ${qualityOptions.size} نتیجه"
-                                "480p" -> "SD 480p · ${qualityOptions.size} نتیجه"
-                                "360p", "پایین" -> "کیفیت پایین · ${qualityOptions.size} نتیجه"
-                                else -> "کیفیت نامشخص · ${qualityOptions.size} نتیجه"
-                            },
-                            color = CinemaPrimaryLight,
-                            style = MaterialTheme.typography.titleSmall,
-                            modifier = Modifier.padding(top = 10.dp, bottom = 4.dp)
-                        )
-                    }
-                    qualityOptions.forEach { opt ->
-                    GlassPanel(contentPadding = PaddingValues(start = 16.dp, end = 8.dp, top = 9.dp, bottom = 9.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Column(Modifier.weight(1f)) {
-                                Text(
-                                    opt.title.ifBlank { "${opt.quality} · ${opt.source}" },
-                                    color = CinemaText, style = MaterialTheme.typography.titleSmall,
-                                    maxLines = 2, overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    "${opt.resolution}  ·  ${opt.codec}" +
-                                        (if (opt.hdr.isNotBlank()) "  ·  ${opt.hdr}" else "") +
-                                        "  ·  ${opt.size}  ·  ${opt.seeds} سید  ·  ${opt.source}",
-                                    color = CinemaHint, style = MaterialTheme.typography.bodySmall,
-                                    maxLines = 2, overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    "امتیاز انتخاب هوشمند: ${opt.score}/100" +
-                                        (if (opt.warnings.isNotEmpty()) "  ·  ${opt.warnings.joinToString("، ")}" else ""),
-                                    color = if (opt.warnings.isEmpty()) CinemaPrimaryLight else CinemaHint,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    maxLines = 2, overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.padding(top = 2.dp)
-                                )
-                            }
-                            GlassIconButton(Icons.Rounded.PlayArrow, "پخش تورنت", { play(opt.magnet) },
-                                selected = true, enabled = !streaming)
-                            GlassIconButton(Icons.Rounded.Download, "دانلود با برنامه تورنت", {
-                                val ok = runCatching {
-                                    ctx.startActivity(
-                                        Intent(Intent.ACTION_VIEW, Uri.parse(opt.magnet))
-                                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                    )
-                                }.isSuccess
-                                if (!ok) toast(ctx, "برنامه‌ی تورنت نصب نیست. لینک را کپی کنید.")
-                            })
-                            GlassIconButton(Icons.Rounded.ContentCopy, "کپی لینک", { copy(ctx, "magnet", opt.magnet) })
+                Text(
+                    "کیفیت مورد نظر را از پنجره‌ی باز‌شده انتخاب کنید.",
+                    color = CinemaHint, style = MaterialTheme.typography.bodySmall,
+                    textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth()
+                )
+
+                // Summary of the qualities that were found (tap a row to pick it).
+                qualityGroups(options).forEach { (quality, list) ->
+                    Text(
+                        text = qualityHeading(quality, list.size),
+                        color = CinemaPrimaryLight,
+                        style = MaterialTheme.typography.titleSmall,
+                        modifier = Modifier.padding(top = 6.dp, bottom = 2.dp)
+                    )
+                    list.forEach { opt ->
+                        GlassPanel(
+                            onClick = { picker = TorrentAction.Play },
+                            contentPadding = PaddingValues(start = 16.dp, end = 12.dp, top = 9.dp, bottom = 9.dp)
+                        ) {
+                            Text(
+                                opt.title.ifBlank { "${opt.quality} · ${opt.source}" },
+                                color = CinemaText, style = MaterialTheme.typography.titleSmall,
+                                maxLines = 2, overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                "${opt.resolution}  ·  ${opt.codec}" +
+                                    (if (opt.hdr.isNotBlank()) "  ·  ${opt.hdr}" else "") +
+                                    "  ·  ${opt.size}  ·  ${opt.seeds} سید",
+                                color = CinemaHint, style = MaterialTheme.typography.bodySmall,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis
+                            )
                         }
                     }
-                    }
+                }
+
+                // The quality popup: pick a quality and the action (play or download) happens there.
+                picker?.let { action ->
+                    QualityPickerDialog(
+                        initialAction = action,
+                        options = options,
+                        streaming = streaming,
+                        onDismiss = { picker = null },
+                        onPick = { chosenAction, opt ->
+                            picker = null
+                            when (chosenAction) {
+                                TorrentAction.Play -> play(opt.magnet)
+                                TorrentAction.Download -> download(opt.magnet)
+                            }
+                        },
+                        onCopy = { opt -> copy(ctx, "magnet", opt.magnet) }
+                    )
                 }
             }
             GlassButton("جست‌وجوی دوباره", { attempt++ }, icon = Icons.Rounded.Refresh,
@@ -610,17 +640,81 @@ private fun TorrentTab(
             enabled = validMagnet && !streaming, height = 48.dp, modifier = Modifier.weight(1f)
         )
         GlassButton(
-            "دانلود", {
-                val ok = runCatching {
-                    ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(magnetText)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                }.isSuccess
-                if (!ok) toast(ctx, "برنامه‌ی تورنت نصب نیست.")
-            },
+            "دانلود", { download(magnetText) },
             icon = Icons.Rounded.Download, style = GlassButtonStyle.Glass,
             enabled = validMagnet, height = 48.dp, modifier = Modifier.weight(1f)
         )
     }
     Note("پخش تورنت هم‌زمان با دانلود انجام می‌شود و بعد از بستن پلیر پاک می‌شود. صدای DTS روی بیشتر گوشی‌ها پخش نمی‌شود.")
+}
+
+/**
+ * Quality popup for torrents. The segmented control at the top switches between
+ * play and download, so both actions live in the same place.
+ */
+@Composable
+private fun QualityPickerDialog(
+    initialAction: TorrentAction,
+    options: List<TorrentOption>,
+    streaming: Boolean,
+    onDismiss: () -> Unit,
+    onPick: (TorrentAction, TorrentOption) -> Unit,
+    onCopy: (TorrentOption) -> Unit
+) {
+    var action by remember { mutableStateOf(initialAction) }
+    GlassDialog(onDismiss = onDismiss, title = "انتخاب کیفیت", dismissLabel = "انصراف") {
+        GlassSegmentedControl(
+            options = listOf("پخش", "دانلود"),
+            selectedIndex = if (action == TorrentAction.Play) 0 else 1,
+            onSelect = { action = if (it == 0) TorrentAction.Play else TorrentAction.Download },
+            modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp)
+        )
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(max = 420.dp)
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            qualityGroups(options).forEach { (quality, list) ->
+                Text(
+                    qualityHeading(quality, list.size),
+                    color = CinemaPrimaryLight, style = MaterialTheme.typography.titleSmall,
+                    modifier = Modifier.padding(top = 4.dp)
+                )
+                list.forEach { opt ->
+                    GlassPanel(
+                        onClick = { if (!(action == TorrentAction.Play && streaming)) onPick(action, opt) },
+                        contentPadding = PaddingValues(start = 14.dp, end = 6.dp, top = 8.dp, bottom = 8.dp)
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    opt.title.ifBlank { "${opt.quality} · ${opt.source}" },
+                                    color = CinemaText, style = MaterialTheme.typography.bodyMedium,
+                                    maxLines = 2, overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    "${opt.codec}" + (if (opt.hdr.isNotBlank()) " · ${opt.hdr}" else "") +
+                                        " · ${opt.size} · ${opt.seeds} سید · امتیاز ${opt.score}",
+                                    color = CinemaHint, style = MaterialTheme.typography.bodySmall,
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            GlassIconButton(
+                                icon = if (action == TorrentAction.Play) Icons.Rounded.PlayArrow else Icons.Rounded.Download,
+                                contentDescription = if (action == TorrentAction.Play) "پخش" else "دانلود",
+                                onClick = { onPick(action, opt) },
+                                selected = true,
+                                enabled = !(action == TorrentAction.Play && streaming)
+                            )
+                            GlassIconButton(Icons.Rounded.ContentCopy, "کپی لینک", { onCopy(opt) })
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 // ── helpers ───────────────────────────────────────────────────────────────────
