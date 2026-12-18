@@ -77,6 +77,7 @@ class MainActivity : ComponentActivity() {
 
 // ── Routes ────────────────────────────────────────────────────────────────────
 
+private const val ROUTE_SELECT   = "server_selection"
 private const val ROUTE_HOME     = "home"
 private const val ROUTE_SETTINGS = "settings"
 private const val ROUTE_ACCOUNT  = "account"
@@ -155,12 +156,30 @@ fun CinemaNavigation() {
     // Short fades instead of the default 700ms transition: quicker, no heavy motion.
     NavHost(
         navController       = navController,
-        startDestination    = ROUTE_HOME,
+        startDestination    = ROUTE_SELECT,
         enterTransition     = { fadeIn(tween(220)) },
         exitTransition      = { fadeOut(tween(160)) },
         popEnterTransition  = { fadeIn(tween(220)) },
         popExitTransition   = { fadeOut(tween(160)) }
     ) {
+
+        // Initial server chooser. The selected section becomes the app's active entry point.
+        composable(ROUTE_SELECT) {
+            com.cinema.ui.screens.ServerSelectionScreen(
+                onInternalClick = {
+                    navController.navigate(ROUTE_INTERNAL) {
+                        popUpTo(ROUTE_SELECT) { inclusive = true }
+                        launchSingleTop = true
+                    }
+                },
+                onGlobalClick = {
+                    navController.navigate(ROUTE_HOME) {
+                        popUpTo(ROUTE_SELECT) { inclusive = true }
+                        launchSingleTop = true
+                    }
+                }
+            )
+        }
 
         // Home
         composable(ROUTE_HOME) {
@@ -178,7 +197,11 @@ fun CinemaNavigation() {
         // CCloud-backed Internal Server. UI and player remain Cinema-native.
         composable(ROUTE_INTERNAL) {
             com.cinema.ui.screens.InternalServerScreen(
-                onGlobalClick = { navController.popBackStack(ROUTE_HOME, false) },
+                onGlobalClick = {
+                    if (!navController.popBackStack(ROUTE_HOME, false)) {
+                        navController.navigate(ROUTE_HOME) { launchSingleTop = true }
+                    }
+                },
                 onMediaClick = { item ->
                     navController.navigate(
                         "internal_detail?id=${item.id}&series=${item.isSeries}&title=${Uri.encode(item.title)}"
