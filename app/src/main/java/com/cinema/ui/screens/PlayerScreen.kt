@@ -386,11 +386,6 @@ private fun PlayerContent(
     var resumeChecked by remember { mutableStateOf(false) }
     var sleepMinutes  by remember { mutableIntStateOf(0) }   // 0 = off
     // Live translation of the English subtitles (when the wanted language has no file)
-    var liveTranslation by remember { mutableStateOf<com.cinema.data.api.LiveTranslation?>(null) }
-    var liveTranslationCacheFile by remember { mutableStateOf<java.io.File?>(null) }
-    var liveTranslationPaused by remember { mutableStateOf(false) }
-    var liveEnabled     by remember { mutableStateOf(true) }
-    var livePos         by remember { mutableLongStateOf(0L) }
     var duration    by remember { mutableLongStateOf(0L) }
     var isSeeking   by remember { mutableStateOf(false) }
     var seekPosition by remember { mutableFloatStateOf(0f) }
@@ -403,21 +398,20 @@ private fun PlayerContent(
     var showTracksMenu  by remember { mutableStateOf(false) }
     var selectedSubtitleReportLabel by remember { mutableStateOf("") }
     var showSubtitleReportDialog by remember { mutableStateOf(false) }
-    var torrentSubtitleResults by remember { mutableStateOf<List<com.cinema.data.api.TorrentSubtitleLibrary.Item>>(emptyList()) }
-    var torrentSubtitleLoading by remember { mutableStateOf(false) }
-    var torrentSubtitleError by remember { mutableStateOf("") }
-    LaunchedEffect(tmdbId, season, episode) {
-        if (tmdbId.isNotBlank()) {
-            torrentSubtitleResults = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                com.cinema.data.api.TorrentSubtitleLibrary.saved(context, tmdbId, season, episode)
-            }
+    var tsdbSubtitleResults by remember { mutableStateOf<List<com.cinema.data.api.SubtitleFile>>(emptyList()) }
+    var tsdbSubtitleLoading by remember { mutableStateOf(false) }
+    var tsdbSubtitleError by remember { mutableStateOf("") }
+    LaunchedEffect(tmdbId, isTv, season, episode) {
+        val numericId = tmdbId.toIntOrNull() ?: 0
+        if (numericId > 0) {
+            val videoId = com.cinema.data.api.VideoId.Tmdb(numericId, if (isTv) "tv" else "movie", season, episode)
+            tsdbSubtitleResults = com.cinema.data.api.SubtitleRepository().saved(context, videoId)
         }
     }
     var menuOpen        by remember { mutableStateOf(false) }   // the hamburger menu with the secondary actions
     var tracksTab       by remember { mutableIntStateOf(2) }    // 0 quality, 1 audio, 2 subtitles
     var preferredSubtitleLanguage by remember { mutableStateOf(AppPrefs.subtitleLang(context, progressSource)) }
     // Offset applies to the app-rendered live-translation track; positive values delay it.
-    var liveSubtitleDelayMs by remember { mutableIntStateOf(0) }
     var externalSubtitleDelayMs by remember { mutableIntStateOf(AppPrefs.subtitleDelayMs(context, progressSource)) }
     var repeatOn        by remember { mutableStateOf(false) }
     var showGoTo        by remember { mutableStateOf(false) }
@@ -551,58 +545,8 @@ private fun PlayerContent(
                 }.build()
             )
 
-            // Extra subtitles by title id: TSDB first (converted to local WebVTT, auto-translated
-            // when the chosen language is missing), the old Wyzie service only as a fallback.
-            // Subtitle lookup uses the media identity passed by DetailScreen, not the embed URL.
-            // This works consistently for providers using TMDB ids and providers using IMDb ids.
-            val resolvedTmdbId = tmdbId.ifBlank {
-                Regex("/(movie|tv)/(\\d+)(?:/(\\d+)/(\\d+))?").find(url)?.groupValues?.get(2).orEmpty()
-            }
-            val resolvedSeason = season ?: Regex("/tv/\\d+/(\\d+)/(\\d+)").find(url)?.groupValues?.get(1)?.toIntOrNull()
-            val resolvedEpisode = episode ?: Regex("/tv/\\d+/(\\d+)/(\\d+)").find(url)?.groupValues?.get(2)?.toIntOrNull()
-            val hasSubtitleIdentity = resolvedTmdbId.isNotBlank()
-            // The fetch keeps running in the background if it takes longer than the wait below.
-            val tsdbJob = if (!hasSubtitleIdentity || direct) null else scope.async(kotlinx.coroutines.Dispatchers.IO) {
-                com.cinema.data.api.TsdbApi.fetch(
-                    context = context,
-                    tmdbId = resolvedTmdbId,
-                    season = resolvedSeason.takeIf { isTv },
-                    episode = resolvedEpisode.takeIf { isTv },
-                    lang = langKey(AppPrefs.subtitleLang(context, progressSource)),
-                    release = title
-                )
-            }
-            val tsdbRes = tsdbJob?.let { j -> withTimeoutOrNull(12_000) { j.await() } }
-            val tsdb = tsdbRes?.subtitles ?: emptyList()
-            val liveCacheFile = tsdbRes?.liveCache
-            tsdbRes?.live?.let { lt ->
-                if (liveCacheFile != null) {
-                    liveTranslationCacheFile = liveCacheFile
-                    lt.start(liveCacheFile)
-                    liveTranslation = lt
-                    liveTranslationPaused = false
-                }
-            }
-
-            // Use Wyzie as a secondary catalogue whenever TSDB did not provide the
-            // preferred language. TSDB may still return an English fallback track (or a
-            // live translation), so checking only tsdb.isEmpty() would hide alternative
-            // Persian/English files that the user can select manually.
-            val preferredSubtitleLang = langKey(AppPrefs.subtitleLang(context, progressSource))
-            val hasPreferredTsdb = preferredSubtitleLang.isNotBlank() &&
-                tsdb.any { langKey(it.lang) == preferredSubtitleLang }
-            val wyzie = if (preferredSubtitleLang.isBlank() || hasPreferredTsdb || !hasSubtitleIdentity || direct) emptyList() else withTimeoutOrNull(6_000) {
-                val id = resolvedTmdbId
-                val se = resolvedSeason.takeIf { isTv }
-                val ep = resolvedEpisode.takeIf { isTv }
-                listOf(preferredSubtitleLang, "en")
-                    .filter { it.isNotBlank() }
-                    .distinct()
-                    .flatMap { language ->
-                        com.cinema.data.api.WyzieApi.search(id, se, ep, language, title).take(3)
-                    }
-            } ?: emptyList()
-
+            // Subtitle discovery for the dedicated subtitle section is torrent-only.
+            // Keep subtitle URLs supplied by the currently selected playback server below.
             val prefLang = langKey(AppPrefs.subtitleLang(context, progressSource))
             // External files are normalized and cached locally. This avoids remote subtitle
             // hosts breaking mid-playback and fixes legacy Persian/Arabic text encodings.
@@ -629,55 +573,11 @@ private fun PlayerContent(
                     }
                 }.awaitAll().filterNotNull()
             }
-            val wyzieExternalConfigs = kotlinx.coroutines.coroutineScope {
-                wyzie.take(8).map { f ->
-                    async {
-                        kotlinx.coroutines.withTimeoutOrNull(7_000) {
-                            val lang = langKey(f.lang).ifBlank { null }
-                            val cached = com.cinema.data.api.SubtitleFileCache.download(context, f.url, f.label, lang, f.format)
-                            val uri = cached?.localUri ?: f.url
-                            ExoMediaItem.SubtitleConfiguration.Builder(Uri.parse(uri))
-                                .setMimeType(if (cached != null || f.format == "vtt") MimeTypes.TEXT_VTT else MimeTypes.APPLICATION_SUBRIP)
-                                .setLanguage(lang).setLabel(f.label)
-                                .setSelectionFlags(if (lang != null && lang == prefLang) C.SELECTION_FLAG_DEFAULT else 0)
-                                .build()
-                        }
-                    }
-                }.awaitAll().filterNotNull()
-            }
-            val externalConfigs = (directExternalConfigs + wyzieExternalConfigs)
-                .distinctBy { it.uri.toString() }
-
-            val tsdbConfigs = tsdb.map { f ->
-                val lang = langKey(f.lang).ifBlank { null }
-                ExoMediaItem.SubtitleConfiguration.Builder(Uri.parse(f.localUri))
-                    .setMimeType(MimeTypes.TEXT_VTT)
-                    .setLanguage(lang)
-                    .setLabel(f.label)
-                    .setSelectionFlags(if (lang != null && lang == prefLang) C.SELECTION_FLAG_DEFAULT else 0)
-                    .build()
-            }
-
-            // Subtitles bundled in the selected torrent are local WebVTT files.
-            // Add them to the same subtitle track list used by every video source/server.
-            val torrentEpisode = Regex("/(?:tv|series)/(?:\\d+)/(\\d+)/(\\d+)", RegexOption.IGNORE_CASE).find(url)
-            val torrentSeason = torrentEpisode?.groupValues?.get(1)?.toIntOrNull()
-            val torrentEpisodeNumber = torrentEpisode?.groupValues?.get(2)?.toIntOrNull()
-            val torrentSubtitleTracks = com.cinema.data.TorrentStreamer.subtitlesFor(title, torrentSeason, torrentEpisodeNumber)
-            val torrentConfigs = torrentSubtitleTracks.map { f ->
-                val lang = langKey(f.language.orEmpty()).ifBlank { null }
-                ExoMediaItem.SubtitleConfiguration.Builder(Uri.parse(f.localUri))
-                    .setMimeType(MimeTypes.TEXT_VTT)
-                    .setLanguage(lang)
-                    .setLabel("تورنت · ${f.label}")
-                    .setSelectionFlags(if (lang != null && lang == prefLang) C.SELECTION_FLAG_DEFAULT else 0)
-                    .build()
-            }
 
             val mediaItem = ExoMediaItem.Builder()
                 .setUri(Uri.parse(sUrl))
                 .apply { if (sUrl.contains(".m3u8") || TOKEN_PLAYLIST.containsMatchIn(sUrl)) setMimeType(MimeTypes.APPLICATION_M3U8) }
-                .setSubtitleConfigurations((torrentConfigs + tsdbConfigs + externalConfigs).distinctBy { it.uri.toString() }.take(16))
+                .setSubtitleConfigurations(directExternalConfigs.distinctBy { it.uri.toString() }.take(16))
                 .build()
             activeMediaItem = mediaItem
 
@@ -1350,46 +1250,51 @@ private fun PlayerContent(
                                     )
                                 }
                             }
-                            if (direct && tmdbId.isNotBlank()) {
+                            if (tmdbId.isNotBlank()) {
                                 Spacer(Modifier.height(6.dp))
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                                     GlassChip(
-                                        if (torrentSubtitleLoading) "در حال جست‌وجو…" else "جست‌وجوی زیرنویس تورنت",
+                                        if (tsdbSubtitleLoading) "در حال جست‌وجو در TSDB…" else "جست‌وجوی زیرنویس",
                                         false,
                                         {
-                                            if (!torrentSubtitleLoading) scope.launch {
-                                                torrentSubtitleLoading = true
-                                                torrentSubtitleError = ""
+                                            if (!tsdbSubtitleLoading) scope.launch {
+                                                tsdbSubtitleLoading = true
+                                                tsdbSubtitleError = ""
                                                 try {
-                                                    val results = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                                                        com.cinema.data.api.TorrentSubtitleLibrary.search(
-                                                            context, tmdbId, season.takeIf { isTv }, episode.takeIf { isTv },
-                                                            title, preferredSubtitleLanguage.ifBlank { "fa" }
+                                                    val numericTmdbId = tmdbId.toIntOrNull() ?: 0
+                                                    val results = if (numericTmdbId <= 0) emptyList() else kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                                        com.cinema.data.api.SubtitleRepository(appContext = context.applicationContext).searchAndDownload(
+                                                            context,
+                                                            com.cinema.data.api.VideoId.Tmdb(
+                                                                numericTmdbId, if (isTv) "tv" else "movie",
+                                                                season.takeIf { isTv }, episode.takeIf { isTv }
+                                                            ),
+                                                            preferredSubtitleLanguage.ifBlank { "fa" }
                                                         )
                                                     }
-                                                    torrentSubtitleResults = results
-                                                    if (results.isEmpty()) torrentSubtitleError = "زیرنویسی پیدا نشد؛ اتصال اینترنت یا شناسه فیلم را بررسی کن."
+                                                    tsdbSubtitleResults = results
+                                                    if (results.isEmpty()) tsdbSubtitleError = "زیرنویسی پیدا نشد؛ اتصال اینترنت یا شناسه فیلم را بررسی کن."
                                                 } catch (e: Exception) {
-                                                    torrentSubtitleError = "جست‌وجوی زیرنویس انجام نشد. دوباره تلاش کن."
+                                                    tsdbSubtitleError = "ارتباط با TSDB برقرار نشد. اتصال اینترنت را بررسی کن."
                                                 } finally {
-                                                    torrentSubtitleLoading = false
+                                                    tsdbSubtitleLoading = false
                                                 }
                                             }
                                         }
                                     )
                                     Text("ذخیره آفلاین", color = CinemaMuted, style = MaterialTheme.typography.labelSmall)
                                 }
-                                if (torrentSubtitleError.isNotBlank()) {
-                                    Text(torrentSubtitleError, color = CinemaMuted, style = MaterialTheme.typography.bodySmall)
+                                if (tsdbSubtitleError.isNotBlank()) {
+                                    Text(tsdbSubtitleError, color = CinemaMuted, style = MaterialTheme.typography.bodySmall)
                                 }
-                                if (torrentSubtitleResults.isNotEmpty()) {
+                                if (tsdbSubtitleResults.isNotEmpty()) {
                                     Column(
                                         modifier = Modifier.heightIn(max = 125.dp).verticalScroll(rememberScrollState()),
                                         verticalArrangement = Arrangement.spacedBy(5.dp)
                                     ) {
-                                        torrentSubtitleResults.forEach { item ->
+                                        tsdbSubtitleResults.forEach { item ->
                                             GlassOptionRow(
-                                                label = "${if (item.language == "fa") "فارسی" else if (item.language == "en") "English" else item.language.uppercase()} · ${item.label} · ${item.source}",
+                                                label = "${if (item.language == "fa") "فارسی" else if (item.language == "en") "English" else item.language.uppercase()} · ${item.releaseName} · TSDB",
                                                 selected = false,
                                                 onClick = {
                                                     val current = activeMediaItem
@@ -1397,7 +1302,7 @@ private fun PlayerContent(
                                                         val config = ExoMediaItem.SubtitleConfiguration.Builder(Uri.parse(item.localUri))
                                                             .setMimeType(MimeTypes.TEXT_VTT)
                                                             .setLanguage(item.language.takeIf { it.isNotBlank() })
-                                                            .setLabel("دانلودشده · ${item.label}")
+                                                            .setLabel("دانلودشده · ${item.releaseName}")
                                                             .setSelectionFlags(if (item.language == preferredSubtitleLanguage) C.SELECTION_FLAG_DEFAULT else 0)
                                                             .build()
                                                         val existing = current.localConfiguration?.subtitleConfigurations.orEmpty()
@@ -1410,7 +1315,7 @@ private fun PlayerContent(
                                                         reloadForQuality()
                                                         exoPlayer.seekTo(pos)
                                                         exoPlayer.playWhenReady = play
-                                                        selectedSubtitleReportLabel = item.label
+                                                        selectedSubtitleReportLabel = item.releaseName
                                                         gestureHint = GestureHint("زیرنویس ذخیره‌شده اضافه شد", Icons.Rounded.Subtitles)
                                                     }
                                                 }
@@ -1420,20 +1325,6 @@ private fun PlayerContent(
                                 }
                             }
                             Spacer(Modifier.height(4.dp))
-                            Text(
-                                "تأخیر ترجمه زنده: ${if (liveSubtitleDelayMs > 0) "+" else ""}${liveSubtitleDelayMs} ms",
-                                color = CinemaMuted,
-                                style = MaterialTheme.typography.bodySmall
-                            )
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                listOf(-1000, -500, 0, 500, 1000).forEach { offset ->
-                                    GlassChip(
-                                        when (offset) { -1000 -> "-1s"; -500 -> "-0.5s"; 0 -> "صفر"; 500 -> "+0.5s"; else -> "+1s" },
-                                        liveSubtitleDelayMs == offset,
-                                        { liveSubtitleDelayMs = offset }
-                                    )
-                                }
-                            }
                             Text(
                                 "تأخیر زیرنویس فایل خارجی: ${if (externalSubtitleDelayMs > 0) "+" else ""}${externalSubtitleDelayMs} ms",
                                 color = CinemaMuted,
@@ -1459,33 +1350,6 @@ private fun PlayerContent(
                                 color = CinemaMuted,
                                 style = MaterialTheme.typography.labelSmall
                             )
-                            liveTranslation?.let { lt ->
-                                val pct by lt.progress.collectAsState()
-                                GlassOptionRow(
-                                    label = "ترجمه خودکار زنده" + if (pct in 1..99) " ($pct٪)" else "",
-                                    selected = liveEnabled,
-                                    onClick = { liveEnabled = !liveEnabled }
-                                )
-                                Spacer(Modifier.height(6.dp))
-                                val canResumeTranslation = liveTranslationCacheFile != null
-                                if (canResumeTranslation) {
-                                    GlassOptionRow(
-                                        label = if (liveTranslationPaused) "ادامه ترجمه کامل زیرنویس" else "توقف موقت ترجمه",
-                                        selected = !liveTranslationPaused,
-                                        onClick = {
-                                            val cache = liveTranslationCacheFile
-                                            if (liveTranslationPaused && cache != null) {
-                                                lt.resume(cache)
-                                                liveTranslationPaused = false
-                                            } else {
-                                                lt.pause()
-                                                liveTranslationPaused = true
-                                            }
-                                        }
-                                    )
-                                    Spacer(Modifier.height(6.dp))
-                                }
-                            }
                             Column(
                                 modifier = Modifier.heightIn(max = 150.dp).verticalScroll(rememberScrollState()),
                                 verticalArrangement = Arrangement.spacedBy(6.dp)
@@ -1641,51 +1505,6 @@ private fun PlayerContent(
             )
         }
 
-        // ── Live translated subtitles (drawn by the app, under the controls) ────────
-        val live = liveTranslation
-        if (live != null) {
-            LaunchedEffect(live) {
-                while (true) {
-                    livePos = exoPlayer.currentPosition
-                    live.setPosition(livePos)
-                    delay(150)
-                }
-            }
-            val textTrackSelected = remember(tracksTick) {
-                exoPlayer.currentTracks.groups.any { it.type == C.TRACK_TYPE_TEXT && it.isSelected }
-            }
-            val translatedSubtitlePosition = (livePos - liveSubtitleDelayMs.toLong()).coerceAtLeast(0L)
-            val line = if (liveEnabled && !textTrackSelected) live.textAt(translatedSubtitlePosition) else null
-            if (!line.isNullOrBlank()) {
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .fillMaxWidth()
-                        .let { if (!isFullscreen) it.systemBarsPadding() else it }
-                        .padding(horizontal = 24.dp)
-                        .padding(bottom = if (controlsVisible && !isLocked) 84.dp else 28.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    // material3 Text on purpose: the subtitle must not go through the app-language translator.
-                    androidx.compose.material3.Text(
-                        text = line,
-                        color = Color.White,
-                        textAlign = TextAlign.Center,
-                        style = MaterialTheme.typography.bodyLarge.copy(
-                            textDirection = androidx.compose.ui.text.style.TextDirection.Content
-                        ),
-                        modifier = Modifier
-                            .background(Color(0x99000000), RoundedCornerShape(8.dp))
-                            .padding(horizontal = 10.dp, vertical = 4.dp)
-                    )
-                }
-            }
-        }
-
-        // ── Controls overlay ──────────────────────────────────────────────
-        // Only the lock icon stays on screen all the time. Everything else lives behind the
-        // hamburger button in the top-left corner, so it never collides with the phone's own
-        // back / home gestures and icons when the screen rotates.
         if (streamUrl != null && state !is PlayerState.Error) {
             val hasTracks = remember(tracksTick) {
                 val g = exoPlayer.currentTracks.groups

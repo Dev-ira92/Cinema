@@ -41,6 +41,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -107,8 +108,8 @@ import com.cinema.ui.theme.CinemaShapes
 import com.cinema.ui.theme.CinemaText
 import com.cinema.ui.theme.CinemaWarning
 import com.cinema.viewmodel.DetailViewModel
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
@@ -124,7 +125,7 @@ private data class DetailPersonChip(
 private val http = OkHttpClient()
 
 private suspend fun fetchImdbId(tmdbId: String, isTv: Boolean, key: String): String? =
-    withContext(Dispatchers.IO) {
+    withContext(kotlinx.coroutines.Dispatchers.IO) {
         runCatching {
             val kind   = if (isTv) "tv" else "movie"
             val bearer = key.startsWith("eyJ")
@@ -148,6 +149,7 @@ fun DetailScreen(
     vm            : DetailViewModel = viewModel()
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val state   by vm.state.collectAsStateWithLifecycle()
 
     // The TMDB key is a fixed project key: it is never editable and never shown.
@@ -159,6 +161,11 @@ fun DetailScreen(
     var plotOverflow by remember { mutableStateOf(false) }
 
     var showDownload by remember { mutableStateOf(false) }
+    var showSubtitle by remember { mutableStateOf(false) }
+    var subtitleTargetLanguage by rememberSaveable { mutableStateOf(AppPrefs.subtitleLang(context)) }
+    var subtitleSearchLoading by remember { mutableStateOf(false) }
+    var subtitleResults by remember { mutableStateOf<List<com.cinema.data.api.SubtitleFile>>(emptyList()) }
+    var subtitleError by remember { mutableStateOf("") }
 
     val details = state.details
 
@@ -616,6 +623,14 @@ fun DetailScreen(
                     onClick = { sheetTab = 0; showDownload = true },
                     modifier = Modifier.fillMaxWidth()
                 )
+                GlassButton(
+                    text = "زیرنویس",
+                    icon = Icons.Rounded.Download,
+                    style = GlassButtonStyle.Glass,
+                    height = 50.dp,
+                    onClick = { showSubtitle = true },
+                    modifier = Modifier.fillMaxWidth()
+                )
                 trailer?.let { video ->
                     GlassButton(
                         text = "تماشای تریلر${video.name?.takeIf { it.isNotBlank() }?.let { " · $it" } ?: ""}",
@@ -785,6 +800,63 @@ fun DetailScreen(
             }
         }
     }
+    if (showSubtitle) {
+        GlassBottomSheet(onDismiss = { showSubtitle = false }, title = "جست‌وجوی زیرنویس") {
+            Text(
+                "جست‌وجوی مستقیم زیرنویس از The SubtitleDB؛ بدون API Key و بدون دریافت فایل فیلم یا صوت.",
+                color = CinemaMuted, style = MaterialTheme.typography.bodySmall
+            )
+            Text("زبان زیرنویس", color = CinemaText, style = MaterialTheme.typography.titleSmall)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+                I18n.languages.forEach { lang ->
+                    GlassChip(lang.label, subtitleTargetLanguage == lang.code, {
+                        subtitleTargetLanguage = lang.code
+                        AppPrefs.setSubtitleLang(context, lang.code)
+                    })
+                }
+            }
+            GlassButton(
+                text = if (subtitleSearchLoading) "در حال جست‌وجو در TSDB…" else "جست‌وجوی زیرنویس",
+                icon = Icons.Rounded.Download,
+                loading = subtitleSearchLoading,
+                enabled = !subtitleSearchLoading,
+                onClick = {
+                    subtitleSearchLoading = true
+                    subtitleError = ""
+                    subtitleResults = emptyList()
+                    scope.launch {
+                        try {
+                            val videoId = MediaIds.tmdbOrNull(item.tmdbId)?.toIntOrNull()?.let { id ->
+                                com.cinema.data.api.VideoId.Tmdb(
+                                    id, if (item.isTv) "tv" else "movie",
+                                    selectedSeason.takeIf { item.isTv }, selectedEpisode.takeIf { item.isTv }
+                                )
+                            } ?: com.cinema.data.api.VideoId.ReleaseName(
+                                if (item.isTv) "${item.title} S${selectedSeason}E${selectedEpisode}" else item.title
+                            )
+                            subtitleResults = com.cinema.data.api.SubtitleRepository(appContext = context.applicationContext).searchAndDownload(context, videoId, subtitleTargetLanguage)
+                            if (subtitleResults.isEmpty()) subtitleError = "زیرنویسی پیدا نشد یا اتصال اینترنت در دسترس نیست."
+                        } catch (_: Exception) {
+                            subtitleError = "جست‌وجوی زیرنویس انجام نشد. دوباره تلاش کن."
+                        } finally { subtitleSearchLoading = false }
+                    }
+                },
+                modifier = Modifier.fillMaxWidth()
+            )
+            if (subtitleError.isNotBlank()) Text(subtitleError, color = CinemaRed, style = MaterialTheme.typography.bodySmall)
+            subtitleResults.forEach { sub ->
+                GlassPanel {
+                    Text(sub.releaseName.ifBlank { "زیرنویس ${sub.language.uppercase()}" }, color = CinemaText, style = MaterialTheme.typography.bodyMedium)
+                    Text(
+                        "زبان: ${I18n.languages.firstOrNull { it.code == sub.language }?.label ?: sub.language.uppercase()} · TSDB",
+                        color = CinemaMuted, style = MaterialTheme.typography.labelSmall
+                    )
+                    Text("دانلود شد و در منوی زیرنویس پلیر قابل انتخاب است.", color = CinemaHint, style = MaterialTheme.typography.labelSmall)
+                }
+            }
+        }
+    }
+
     if (showDownload) {
         DownloadSheet(
             title = item.title,
