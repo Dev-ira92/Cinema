@@ -15,6 +15,7 @@ import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Public
+import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
@@ -46,6 +47,7 @@ import kotlinx.coroutines.delay
 @Composable
 fun InternalServerScreen(
     onGlobalClick: () -> Unit,
+    onLibraryClick: () -> Unit = {},
     onMediaClick: (InternalMedia) -> Unit,
     vm: InternalServerViewModel = viewModel()
 ) {
@@ -76,6 +78,8 @@ fun InternalServerScreen(
                     Text("Cinema", color = CinemaText, style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Black))
                     Text("Internal Server", color = CinemaMuted, style = MaterialTheme.typography.labelMedium)
                 }
+                GlassIconButton(Icons.Rounded.FavoriteBorder, "کتابخانه داخلی", onLibraryClick)
+                Spacer(Modifier.width(6.dp))
                 GlassIconButton(Icons.Rounded.Public, "Global Server", onGlobalClick)
             }
             GlassSegmentedControl(

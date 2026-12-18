@@ -15,6 +15,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -116,6 +118,13 @@ fun InternalDetailScreen(
                                 if (item.genreLine.isNotBlank()) Text(item.genreLine, color = CinemaMuted, style = MaterialTheme.typography.bodySmall)
                             }
                         }
+                        val context = LocalContext.current
+                        val isSaved = com.cinema.data.internal.InternalLibrary.isFavorite(item)
+                        GlassChip(
+                            if (isSaved) "ذخیره‌شده در کتابخانه داخلی" else "افزودن به کتابخانه داخلی",
+                            isSaved,
+                            { com.cinema.data.internal.InternalLibrary.toggleFavorite(context, item) }
+                        )
                         if (item.description.isNotBlank()) {
                             GlassPanel { Text(item.description, color = CinemaText, style = MaterialTheme.typography.bodyMedium) }
                         }
