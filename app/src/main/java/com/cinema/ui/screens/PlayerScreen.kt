@@ -403,6 +403,16 @@ private fun PlayerContent(
     var showTracksMenu  by remember { mutableStateOf(false) }
     var selectedSubtitleReportLabel by remember { mutableStateOf("") }
     var showSubtitleReportDialog by remember { mutableStateOf(false) }
+    var torrentSubtitleResults by remember { mutableStateOf<List<com.cinema.data.api.TorrentSubtitleLibrary.Item>>(emptyList()) }
+    var torrentSubtitleLoading by remember { mutableStateOf(false) }
+    var torrentSubtitleError by remember { mutableStateOf("") }
+    LaunchedEffect(tmdbId, season, episode) {
+        if (tmdbId.isNotBlank()) {
+            torrentSubtitleResults = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                com.cinema.data.api.TorrentSubtitleLibrary.saved(context, tmdbId, season, episode)
+            }
+        }
+    }
     var menuOpen        by remember { mutableStateOf(false) }   // the hamburger menu with the secondary actions
     var tracksTab       by remember { mutableIntStateOf(2) }    // 0 quality, 1 audio, 2 subtitles
     var preferredSubtitleLanguage by remember { mutableStateOf(AppPrefs.subtitleLang(context, progressSource)) }
@@ -449,6 +459,7 @@ private fun PlayerContent(
     var autoFallbackDone by remember { mutableStateOf(false) }
     // Rebuilds the media source (same item, same headers). Needed to apply a new video quality right away.
     val sourceBuilder = remember { arrayOfNulls<() -> androidx.media3.exoplayer.source.MediaSource>(1) }
+    var activeMediaItem by remember { mutableStateOf<ExoMediaItem?>(null) }
     val subs = remember { java.util.Collections.synchronizedList(mutableListOf<String>()) }
 
     // Auto-hide controls: one timer (a new interaction restarts it), never hides while seeking or in a menu.
@@ -668,11 +679,12 @@ private fun PlayerContent(
                 .apply { if (sUrl.contains(".m3u8") || TOKEN_PLAYLIST.containsMatchIn(sUrl)) setMimeType(MimeTypes.APPLICATION_M3U8) }
                 .setSubtitleConfigurations((torrentConfigs + tsdbConfigs + externalConfigs).distinctBy { it.uri.toString() }.take(16))
                 .build()
+            activeMediaItem = mediaItem
 
             try {
                 val build = {
                     DefaultMediaSourceFactory(DefaultDataSource.Factory(context, dataSourceFactory))
-                        .createMediaSource(mediaItem)
+                        .createMediaSource(activeMediaItem ?: mediaItem)
                 }
                 sourceBuilder[0] = build
                 exoPlayer.setMediaSource(build())
@@ -1336,6 +1348,75 @@ private fun PlayerContent(
                                                 .build()
                                         }
                                     )
+                                }
+                            }
+                            if (direct && tmdbId.isNotBlank()) {
+                                Spacer(Modifier.height(6.dp))
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    GlassChip(
+                                        if (torrentSubtitleLoading) "در حال جست‌وجو…" else "جست‌وجوی زیرنویس تورنت",
+                                        false,
+                                        {
+                                            if (!torrentSubtitleLoading) scope.launch {
+                                                torrentSubtitleLoading = true
+                                                torrentSubtitleError = ""
+                                                try {
+                                                    val results = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                                        com.cinema.data.api.TorrentSubtitleLibrary.search(
+                                                            context, tmdbId, season.takeIf { isTv }, episode.takeIf { isTv },
+                                                            title, preferredSubtitleLanguage.ifBlank { "fa" }
+                                                        )
+                                                    }
+                                                    torrentSubtitleResults = results
+                                                    if (results.isEmpty()) torrentSubtitleError = "زیرنویسی پیدا نشد؛ اتصال اینترنت یا شناسه فیلم را بررسی کن."
+                                                } catch (e: Exception) {
+                                                    torrentSubtitleError = "جست‌وجوی زیرنویس انجام نشد. دوباره تلاش کن."
+                                                } finally {
+                                                    torrentSubtitleLoading = false
+                                                }
+                                            }
+                                        }
+                                    )
+                                    Text("ذخیره آفلاین", color = CinemaMuted, style = MaterialTheme.typography.labelSmall)
+                                }
+                                if (torrentSubtitleError.isNotBlank()) {
+                                    Text(torrentSubtitleError, color = CinemaMuted, style = MaterialTheme.typography.bodySmall)
+                                }
+                                if (torrentSubtitleResults.isNotEmpty()) {
+                                    Column(
+                                        modifier = Modifier.heightIn(max = 125.dp).verticalScroll(rememberScrollState()),
+                                        verticalArrangement = Arrangement.spacedBy(5.dp)
+                                    ) {
+                                        torrentSubtitleResults.forEach { item ->
+                                            GlassOptionRow(
+                                                label = "${if (item.language == "fa") "فارسی" else if (item.language == "en") "English" else item.language.uppercase()} · ${item.label} · ${item.source}",
+                                                selected = false,
+                                                onClick = {
+                                                    val current = activeMediaItem
+                                                    if (current != null) {
+                                                        val config = ExoMediaItem.SubtitleConfiguration.Builder(Uri.parse(item.localUri))
+                                                            .setMimeType(MimeTypes.TEXT_VTT)
+                                                            .setLanguage(item.language.takeIf { it.isNotBlank() })
+                                                            .setLabel("دانلودشده · ${item.label}")
+                                                            .setSelectionFlags(if (item.language == preferredSubtitleLanguage) C.SELECTION_FLAG_DEFAULT else 0)
+                                                            .build()
+                                                        val existing = current.localConfiguration?.subtitleConfigurations.orEmpty()
+                                                        val updated = current.buildUpon()
+                                                            .setSubtitleConfigurations((existing + config).distinctBy { it.uri.toString() }.take(24))
+                                                            .build()
+                                                        activeMediaItem = updated
+                                                        val pos = exoPlayer.currentPosition
+                                                        val play = exoPlayer.playWhenReady
+                                                        reloadForQuality()
+                                                        exoPlayer.seekTo(pos)
+                                                        exoPlayer.playWhenReady = play
+                                                        selectedSubtitleReportLabel = item.label
+                                                        gestureHint = GestureHint("زیرنویس ذخیره‌شده اضافه شد", Icons.Rounded.Subtitles)
+                                                    }
+                                                }
+                                            )
+                                        }
+                                    }
                                 }
                             }
                             Spacer(Modifier.height(4.dp))
