@@ -47,7 +47,8 @@ object DownloadsStorage {
         }
 
         runCatching {
-            context.getExternalFilesDir(Environment.DIRECTORY_MOVIES)?.listFiles()?.filter { it.isFile }?.forEach { f ->
+            val moviesDir = context.getExternalFilesDir(Environment.DIRECTORY_MOVIES)
+            moviesDir?.walkTopDown()?.filter { it.isFile && it.extension.lowercase() in setOf("mp4", "mkv", "webm", "m4v", "mov", "avi", "ts") }?.forEach { f ->
                 out += DownloadedFile(f.name, f.length(), f.lastModified(), Uri.fromFile(f), f)
             }
         }
