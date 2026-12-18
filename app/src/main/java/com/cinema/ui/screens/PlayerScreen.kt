@@ -350,6 +350,8 @@ private fun PlayerContent(
     onBack: () -> Unit
 ) {
     val context   = LocalContext.current
+    // Internal playback uses a separate resume namespace; Global retains its existing records.
+    val progressSource = if (allowExternalUrl) "internal" else "global"
     val activity  = remember(context) { context.findActivity() }
     val safeUrl   = remember(url, allowExternalUrl) {
         url.takeIf { candidate ->
@@ -496,7 +498,7 @@ private fun PlayerContent(
                 val now = System.currentTimeMillis()
                 if (now - lastSave > 10_000 && duration > 0) {
                     lastSave = now
-                    com.cinema.data.WatchProgress.save(context, url, position, duration)
+                    com.cinema.data.WatchProgress.save(context, url, position, duration, progressSource)
                 }
             }
         }
@@ -712,7 +714,7 @@ private fun PlayerContent(
                         // Continue where the user stopped last time (only once per opening).
                         if (!resumeChecked) {
                             resumeChecked = true
-                            com.cinema.data.WatchProgress.resumePosition(context, url)?.let { p ->
+                            com.cinema.data.WatchProgress.resumePosition(context, url, progressSource)?.let { p ->
                                 exoPlayer.seekTo(p)
                                 gestureHint = GestureHint("ادامه از ${formatTime(p)}", Icons.Rounded.PlayArrow)
                             }
@@ -733,7 +735,7 @@ private fun PlayerContent(
         exoPlayer.addListener(listener)
         onDispose {
             com.cinema.data.WatchProgress.save(
-                context, url, exoPlayer.currentPosition, exoPlayer.duration.coerceAtLeast(0)
+                context, url, exoPlayer.currentPosition, exoPlayer.duration.coerceAtLeast(0), progressSource
             )
             exoPlayer.removeListener(listener)
             exoPlayer.release()
@@ -1547,7 +1549,7 @@ private fun PlayerContent(
                 allowExternalUrl = allowExternalUrl,
                 onSubtitle = { u -> if (!subs.contains(u)) subs.add(u) },
                 onProgress = { positionMs, durationMs ->
-                    com.cinema.data.WatchProgress.save(context, url, positionMs, durationMs)
+                    com.cinema.data.WatchProgress.save(context, url, positionMs, durationMs, progressSource)
                 },
                 onUseStream = { u ->
                     webMode = false
@@ -2050,7 +2052,8 @@ private fun CompatWebPlayer(
                     if (Server2.isVidSrc(url)) {
                         // VidSrc reports PLAYER_EVENT to the parent window. Host it in a same-origin
                         // wrapper iframe so Android WebView can safely receive progress events.
-                        val resumeMs = com.cinema.data.WatchProgress.resumePosition(ctx, url) ?: 0L
+                        val resumeSource = if (allowExternalUrl) "internal" else "global"
+                        val resumeMs = com.cinema.data.WatchProgress.resumePosition(ctx, url, resumeSource) ?: 0L
                         val embedUrl = if (resumeMs >= 30_000L) {
                             Uri.parse(url).buildUpon().appendQueryParameter("startAt", (resumeMs / 1000L).toString()).build().toString()
                         } else url
