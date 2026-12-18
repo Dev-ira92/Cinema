@@ -1544,6 +1544,7 @@ private fun PlayerContent(
             CompatWebPlayer(
                 url = safeUrl,
                 interactive = interactive,
+                allowExternalUrl = allowExternalUrl,
                 onSubtitle = { u -> if (!subs.contains(u)) subs.add(u) },
                 onProgress = { positionMs, durationMs ->
                     com.cinema.data.WatchProgress.save(context, url, positionMs, durationMs)
@@ -1928,6 +1929,7 @@ private fun PlayerPill(icon: ImageVector, label: String, onClick: () -> Unit, hi
 private fun CompatWebPlayer(
     url: String,
     interactive: Boolean,
+    allowExternalUrl: Boolean,
     onSubtitle: (String) -> Unit,
     onProgress: (Long, Long) -> Unit,
     onUseStream: (String) -> Unit,
