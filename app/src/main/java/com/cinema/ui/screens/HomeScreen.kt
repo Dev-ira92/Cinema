@@ -1,6 +1,7 @@
 package com.cinema.ui.screens
 
 import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.Cloud
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.expandVertically
@@ -76,6 +77,7 @@ import com.cinema.ui.components.localizedDepartment
 import com.cinema.ui.theme.CinemaHint
 import com.cinema.ui.theme.CinemaMuted
 import com.cinema.ui.theme.CinemaOnPrimary
+import com.cinema.ui.theme.CinemaPrimary
 import com.cinema.ui.theme.CinemaShapes
 import com.cinema.ui.theme.CinemaText
 import com.cinema.viewmodel.ExploreData
@@ -210,38 +212,47 @@ private fun HomeHeader(onSettingsClick: () -> Unit, onAccountClick: () -> Unit, 
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(start = 16.dp, end = 8.dp, top = 6.dp, bottom = 10.dp),
+            .padding(start = 16.dp, end = 12.dp, top = 8.dp, bottom = 12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        androidx.compose.foundation.Image(
-            painter = androidx.compose.ui.res.painterResource(com.cinema.R.drawable.app_logo),
-            contentDescription = "Cinema",
+        Box(
             modifier = Modifier
-                .size(38.dp)
-                .clip(CinemaShapes.small)
-        )
-        Spacer(Modifier.width(10.dp))
+                .size(46.dp)
+                .background(CinemaPrimary.copy(alpha = 0.16f), CinemaShapes.medium),
+            contentAlignment = Alignment.Center
+        ) {
+            androidx.compose.foundation.Image(
+                painter = androidx.compose.ui.res.painterResource(com.cinema.R.drawable.app_logo),
+                contentDescription = "Cinema",
+                modifier = Modifier
+                    .size(34.dp)
+                    .clip(CinemaShapes.small)
+            )
+        }
+        Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Text(
                 text = "Cinema",
                 color = CinemaText,
                 style = MaterialTheme.typography.headlineSmall.copy(
                     fontWeight = FontWeight.Black,
-                    letterSpacing = 0.8.sp
+                    letterSpacing = 1.sp
                 )
             )
-            if (UserProfile.name.isNotBlank()) {
-                Text(
-                    text = "سلام، ${UserProfile.name}",
-                    color = CinemaMuted,
-                    style = MaterialTheme.typography.bodySmall,
-                    maxLines = 1
-                )
-            }
+            Text(
+                text = if (UserProfile.name.isNotBlank()) "سلام، ${UserProfile.name}" else "امشب چه می‌بینیم؟",
+                color = CinemaMuted,
+                style = MaterialTheme.typography.bodySmall,
+                maxLines = 1
+            )
         }
-        com.cinema.ui.components.GlassChip(
-            label = "Internal", selected = false, onClick = onInternalServerClick
+        GlassChip(
+            label = "Internal",
+            selected = false,
+            onClick = onInternalServerClick,
+            leadingIcon = Icons.Rounded.Cloud
         )
+        Spacer(Modifier.width(4.dp))
         GlassIconButton(
             icon = Icons.Rounded.Person,
             contentDescription = "حساب کاربری",
