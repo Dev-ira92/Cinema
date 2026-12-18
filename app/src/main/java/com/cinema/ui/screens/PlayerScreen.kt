@@ -220,7 +220,7 @@ internal fun isSubtitleUrl(url: String): Boolean {
 internal fun isStreamUrl(url: String): Boolean {
     val l = url.lowercase()
     if (NOT_A_STREAM.containsMatchIn(l)) return false
-    return TOKEN_PLAYLIST.containsMatchIn(l) || l.contains(".m3u8") || l.contains(".mp4") ||
+    return TOKEN_PLAYLIST.containsMatchIn(l) || l.contains(".m3u8") || l.contains(".mpd") || l.contains(".mp4") ||
         l.contains(".mkv")  || l.contains(".ts?")  ||
         l.contains("manifest") || l.contains("playlist.m3u") ||
         (l.contains("video") && (l.contains("mp4") || l.contains("stream")))
@@ -2020,8 +2020,9 @@ private fun CompatWebPlayer(
                                         var data = event.data;
                                         if (!data || typeof data !== 'object') return;
                                         if (data.type !== 'PLAYER_EVENT' && data.type !== 'MEDIA_DATA') return;
-                                        var pos = Number(data.currentTime || data.progress || 0);
-                                        var dur = Number(data.duration || 0);
+                                        var p = data.data || {};
+                                        var pos = Number(p.currentTime || (p.progress && p.progress.watched) || 0);
+                                        var dur = Number(p.duration || (p.progress && p.progress.duration) || 0);
                                         if (isFinite(pos) && isFinite(dur) && dur > 0 && window.CinemaVidLink) {
                                             window.CinemaVidLink.onVidLinkProgress(pos, dur);
                                         }
@@ -2035,7 +2036,8 @@ private fun CompatWebPlayer(
                             val u = req.url
                             if (u.scheme != "http" && u.scheme != "https") return true   // intent:, market: …
                             // Server 2 hops across several hosts: only block unknown hosts on the normal path.
-                            return if (interactive) false else !(Server2.isAllowedUrl(u.toString()) || (allowExternalUrl && u.scheme in setOf("https", "http") && !u.host.isNullOrBlank()))
+                            if (interactive) return !Server2.isAllowedUrl(u.toString())
+                            return !(Server2.isAllowedUrl(u.toString()) || (allowExternalUrl && u.scheme in setOf("https", "http") && !u.host.isNullOrBlank()))
                         }
 
                         // Passive look at the page's requests (no script injection, so the captcha is untouched).
