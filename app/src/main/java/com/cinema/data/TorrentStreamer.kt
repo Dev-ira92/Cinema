@@ -2,6 +2,7 @@ package com.cinema.data
 
 import android.content.Context
 import com.frostwire.jlibtorrent.Priority
+import com.cinema.data.api.TorrentTrackerPolicy
 import com.frostwire.jlibtorrent.SessionManager
 import com.frostwire.jlibtorrent.TorrentFlags
 import com.frostwire.jlibtorrent.TorrentHandle
@@ -101,7 +102,8 @@ object TorrentStreamer {
                 val sm = SessionManager().also { it.start() }
                 session = sm
 
-                val data = sm.fetchMagnet(magnet, 60, meta)
+                val enrichedMagnet = TorrentTrackerPolicy.enrich(magnet)
+                val data = sm.fetchMagnet(enrichedMagnet, 60, meta)
                     ?: throw IllegalStateException("no-metadata")
                 val ti = TorrentInfo.bdecode(data)
                 val fs = ti.files()
