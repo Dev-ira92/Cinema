@@ -36,6 +36,7 @@ import androidx.compose.ui.unit.dp
 import com.cinema.data.DownloadedFile
 import com.cinema.data.DownloadsStorage
 import com.cinema.data.HlsDownloader
+import com.cinema.data.TorrentDownloadManager
 import com.cinema.ui.components.CinemaBackdrop
 import com.cinema.ui.components.GlassChip
 import com.cinema.ui.components.GlassDialog
@@ -107,12 +108,19 @@ private fun querySystemDownloads(context: android.content.Context): List<SystemD
     return result
 }
 
+private fun formatEta(seconds: Long): String = when {
+    seconds < 60 -> "${seconds}ثانیه"
+    seconds < 3600 -> "${seconds / 60}دقیقه"
+    else -> "${seconds / 3600}ساعت و ${(seconds % 3600) / 60}دقیقه"
+}
+
 /** Downloaded movies: the running download on top, then the finished files (tap to play, bin to delete). */
 @Composable
 fun DownloadsScreen(onPlay: (uri: String, title: String) -> Unit) {
     val context = LocalContext.current
     val progress by HlsDownloader.state.collectAsState()
     val queuedItems by HlsDownloader.queueItems.collectAsState()
+    val torrentDownload by TorrentDownloadManager.state.collectAsState()
     var selectedQueueIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var refresh by remember { mutableIntStateOf(0) }
     var files by remember { mutableStateOf<List<DownloadedFile>?>(null) }
@@ -141,7 +149,7 @@ fun DownloadsScreen(onPlay: (uri: String, title: String) -> Unit) {
     }
 
     // Reload the list when something changed, and again when the running download finishes.
-    LaunchedEffect(refresh, progress?.finished) {
+    LaunchedEffect(refresh, progress?.finished, torrentDownload.phase) {
         files = withContext(Dispatchers.IO) { DownloadsStorage.list(context) }
     }
     val list = files
@@ -165,6 +173,52 @@ fun DownloadsScreen(onPlay: (uri: String, title: String) -> Unit) {
                         }
                     }
                     if (!list.isNullOrEmpty()) GlassChip("پاک کردن همه", false, { confirmAll = true })
+                }
+            }
+
+            if (torrentDownload.phase != TorrentDownloadManager.Phase.Idle) {
+                item(key = "torrent_download") {
+                    GlassPanel(level = GlassLevel.Normal) {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                    Text(torrentDownload.title, color = CinemaText, style = MaterialTheme.typography.titleSmall,
+                                        maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                    Text(when (torrentDownload.phase) {
+                                        TorrentDownloadManager.Phase.Metadata -> "در حال دریافت اطلاعات تورنت…"
+                                        TorrentDownloadManager.Phase.Downloading -> "در حال دانلود کامل · ${torrentDownload.percent}٪ · ${torrentDownload.peers} همتا"
+                                        TorrentDownloadManager.Phase.Paused -> "دانلود مکث شده · ${torrentDownload.percent}٪"
+                                        TorrentDownloadManager.Phase.Complete -> "دانلود کامل شد"
+                                        TorrentDownloadManager.Phase.Error -> "خطا: ${torrentDownload.error.orEmpty()}"
+                                        else -> "آماده"
+                                    }, color = if (torrentDownload.phase == TorrentDownloadManager.Phase.Error) CinemaRed else CinemaHint,
+                                        style = MaterialTheme.typography.bodySmall)
+                                }
+                                GlassIconButton(icon = Icons.Rounded.Close, contentDescription = "حذف دانلود تورنت",
+                                    visualSize = 36.dp, iconSize = 18.dp, level = GlassLevel.Subtle,
+                                    onClick = { TorrentDownloadManager.cancel(deleteFiles = torrentDownload.phase != TorrentDownloadManager.Phase.Complete) })
+                            }
+                            if (torrentDownload.phase != TorrentDownloadManager.Phase.Metadata && torrentDownload.totalBytes > 0L) {
+                                LinearProgressIndicator(progress = { torrentDownload.percent / 100f },
+                                    modifier = Modifier.fillMaxWidth(), color = CinemaPrimaryLight)
+                                Text("${torrentDownload.percent}٪ · ${DownloadsStorage.formatSize(torrentDownload.downloadedBytes)} از ${DownloadsStorage.formatSize(torrentDownload.totalBytes)}",
+                                    color = CinemaHint, style = MaterialTheme.typography.bodySmall)
+                                if (torrentDownload.speedBytesPerSec > 0L) Text(
+                                    "سرعت ${DownloadsStorage.formatSize(torrentDownload.speedBytesPerSec)}/ثانیه" +
+                                        (torrentDownload.etaSeconds?.let { " · زمان باقی‌مانده ${formatEta(it)}" } ?: ""),
+                                    color = CinemaHint, style = MaterialTheme.typography.bodySmall)
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                if (torrentDownload.phase == TorrentDownloadManager.Phase.Downloading || torrentDownload.phase == TorrentDownloadManager.Phase.Paused) {
+                                    GlassChip(if (torrentDownload.phase == TorrentDownloadManager.Phase.Paused) "ادامه" else "مکث", false,
+                                        { if (torrentDownload.phase == TorrentDownloadManager.Phase.Paused) TorrentDownloadManager.resume() else TorrentDownloadManager.pause() })
+                                }
+                                if (torrentDownload.phase == TorrentDownloadManager.Phase.Complete) {
+                                    GlassChip("پاک کردن از فهرست", false, { TorrentDownloadManager.cancel(deleteFiles = false) })
+                                }
+                            }
+                        }
+                    }
                 }
             }
 

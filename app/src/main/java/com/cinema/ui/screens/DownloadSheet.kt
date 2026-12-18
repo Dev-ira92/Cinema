@@ -47,7 +47,8 @@ import com.cinema.data.HlsDownloader
 import com.cinema.data.StreamExtractor
 import com.cinema.data.StreamInfo
 import com.cinema.data.TorrentStreamer
-import com.cinema.data.ai.CinemaOfflineIntelligence
+import com.cinema.data.TorrentDownloadManager
+import com.cinema.data.TorrentDownloadService
 import com.cinema.data.enqueueFileDownload
 import com.cinema.data.saveSubtitle
 import com.cinema.data.api.NaturalLanguageTorrentQuery
@@ -407,7 +408,6 @@ private fun TorrentTab(
     var magnetText by remember { mutableStateOf("") }
     var naturalQueryInput by remember { mutableStateOf("") }
     var naturalQuery by remember { mutableStateOf("") }
-    var selectedTorrentFacet by remember { mutableStateOf("همه") }
     // Which action the quality popup is opened for (null = popup closed).
     var picker by remember { mutableStateOf<TorrentAction?>(null) }
     val stream by TorrentStreamer.state.collectAsState()
@@ -445,10 +445,15 @@ private fun TorrentTab(
     }
 
     fun download(magnet: String) {
-        val ok = runCatching {
-            ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(magnet)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-        }.isSuccess
-        if (!ok) toast(ctx, "برنامه‌ی تورنت نصب نیست. لینک را کپی کنید.")
+        val current = TorrentDownloadManager.state.value
+        if (current.phase == TorrentDownloadManager.Phase.Downloading ||
+            current.phase == TorrentDownloadManager.Phase.Metadata || current.phase == TorrentDownloadManager.Phase.Paused) {
+            toast(ctx, "یک دانلود تورنت در حال اجرا یا مکث است. ابتدا آن را مدیریت کنید.")
+            return
+        }
+        runCatching { TorrentDownloadService.start(ctx, magnet, title) }
+            .onSuccess { toast(ctx, "دانلود تورنت به صف اجرا اضافه شد.") }
+            .onFailure { toast(ctx, it.message ?: "شروع دانلود ناموفق بود.") }
     }
 
     // ── Streaming status ────────────────────────────────────────────────────
@@ -498,10 +503,6 @@ private fun TorrentTab(
     val streaming = stream.phase == TorrentStreamer.Phase.Metadata ||
         stream.phase == TorrentStreamer.Phase.Buffering
     val options = searchResult?.options.orEmpty()
-    val offlineAdvice = remember(options) { CinemaOfflineIntelligence.analyze(options) }
-    val visibleOptions = remember(offlineAdvice.ranked, selectedTorrentFacet) {
-        offlineAdvice.ranked.filter { CinemaOfflineIntelligence.matchesFacet(it, selectedTorrentFacet) }
-    }
 
     // Natural-language search: title plus optional year, resolution and HDR/Dolby Vision.
     GlassSearchBar(
@@ -564,40 +565,16 @@ private fun TorrentTab(
             if (options.isEmpty()) {
                 Note("در منابع پاسخ‌گو نتیجه‌ای برای این عنوان پیدا نشد. می‌توانی لینک Magnet را دستی وارد کنی.")
             } else {
-                // Local-only intelligence: all analysis runs on this device, without API calls.
-                GlassPanel {
-                    Text("Cinema AI · آفلاین", color = CinemaPrimaryLight, style = MaterialTheme.typography.titleSmall)
-                    Text(offlineAdvice.explanation, color = CinemaHint, style = MaterialTheme.typography.bodySmall)
-                    offlineAdvice.recommended?.let { best ->
-                        Text("پیشنهاد اول: ${best.title.ifBlank { best.quality }} · ${best.size} · ${best.seeds} سید",
-                            color = CinemaText, style = MaterialTheme.typography.bodyMedium,
-                            modifier = Modifier.padding(top = 5.dp))
-                        GlassButton("پخش نسخه پیشنهادی", { play(best.magnet) }, icon = Icons.Rounded.PlayArrow,
-                            enabled = !streaming, height = 42.dp, modifier = Modifier.fillMaxWidth().padding(top = 6.dp))
-                    }
-                }
-
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                    itemsIndexed(listOf("همه", "4K", "1080p", "720p", "HDR", "HEVC", "SD")) { _, facet ->
-                        GlassChip(label = facet, selected = selectedTorrentFacet == facet,
-                            onClick = { selectedTorrentFacet = facet })
-                    }
-                }
-
                 // The one place for play and download: the popup lists qualities and asks for the action.
-                if (visibleOptions.isEmpty()) {
-                    Note("در این فیلتر نتیجه‌ای پیدا نشد. فیلتر دیگری را انتخاب کنید.")
-                } else {
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        GlassButton(
-                            "پخش", { picker = TorrentAction.Play }, icon = Icons.Rounded.PlayArrow,
-                            enabled = !streaming, height = 52.dp, modifier = Modifier.weight(1f)
-                        )
-                        GlassButton(
-                            "دانلود", { picker = TorrentAction.Download }, icon = Icons.Rounded.Download,
-                            style = GlassButtonStyle.Glass, height = 52.dp, modifier = Modifier.weight(1f)
-                        )
-                    }
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    GlassButton(
+                        "پخش", { picker = TorrentAction.Play }, icon = Icons.Rounded.PlayArrow,
+                        enabled = !streaming, height = 52.dp, modifier = Modifier.weight(1f)
+                    )
+                    GlassButton(
+                        "دانلود", { picker = TorrentAction.Download }, icon = Icons.Rounded.Download,
+                        style = GlassButtonStyle.Glass, height = 52.dp, modifier = Modifier.weight(1f)
+                    )
                 }
                 Text(
                     "کیفیت مورد نظر را از پنجره‌ی باز‌شده انتخاب کنید.",
@@ -606,7 +583,7 @@ private fun TorrentTab(
                 )
 
                 // Summary of the qualities that were found (tap a row to pick it).
-                qualityGroups(visibleOptions).forEach { (quality, list) ->
+                qualityGroups(options).forEach { (quality, list) ->
                     Text(
                         text = qualityHeading(quality, list.size),
                         color = CinemaPrimaryLight,
@@ -638,7 +615,7 @@ private fun TorrentTab(
                 picker?.let { action ->
                     QualityPickerDialog(
                         initialAction = action,
-                        options = visibleOptions,
+                        options = options,
                         streaming = streaming,
                         onDismiss = { picker = null },
                         onPick = { chosenAction, opt ->
@@ -675,7 +652,7 @@ private fun TorrentTab(
             enabled = validMagnet, height = 48.dp, modifier = Modifier.weight(1f)
         )
     }
-    Note("پخش تورنت هم‌زمان با دانلود انجام می‌شود و بعد از بستن پلیر پاک می‌شود. صدای DTS روی بیشتر گوشی‌ها پخش نمی‌شود.")
+    Note("دانلود کامل تورنت داخل Cinema ذخیره می‌شود و با بستن برنامه حذف نخواهد شد. برای مشاهده سرعت و کنترل دانلود به بخش دانلودها بروید. فقط محتوایی را دریافت کنید که اجازه دانلود آن را دارید.")
 }
 
 /**
