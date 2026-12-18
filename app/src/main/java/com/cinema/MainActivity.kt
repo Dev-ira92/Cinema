@@ -63,6 +63,7 @@ class MainActivity : ComponentActivity() {
         com.cinema.data.UserProfile.load(this)
         com.cinema.data.WatchHistory.load(this)
         com.cinema.data.Favorites.load(this)
+        com.cinema.data.internal.InternalLibrary.load(this)
         com.cinema.data.SeriesTracker.load(this)
         com.cinema.data.NetworkMonitor.start(this)
         com.cinema.data.HlsDownloader.restorePendingQueue(this)
@@ -77,7 +78,6 @@ class MainActivity : ComponentActivity() {
 
 // ── Routes ────────────────────────────────────────────────────────────────────
 
-private const val ROUTE_SELECT   = "server_selection"
 private const val ROUTE_HOME     = "home"
 private const val ROUTE_SETTINGS = "settings"
 private const val ROUTE_ACCOUNT  = "account"
@@ -92,6 +92,7 @@ private const val ROUTE_DETAIL   =
 private const val ROUTE_PLAYER   = "player?url={url}&title={title}&tmdb={tmdb}&tv={tv}&season={season}&episode={episode}&internal={internal}"
 private const val ROUTE_INTERNAL = "internal"
 private const val ROUTE_INTERNAL_DETAIL = "internal_detail?id={id}&series={series}&title={title}"
+private const val ROUTE_INTERNAL_LIBRARY = "internal_library"
 private const val ROUTE_PERSON   = "person?id={id}&name={name}"
 private fun stringArg(name: String): NamedNavArgument =
     navArgument(name) { type = NavType.StringType; defaultValue = "" }
@@ -156,30 +157,12 @@ fun CinemaNavigation() {
     // Short fades instead of the default 700ms transition: quicker, no heavy motion.
     NavHost(
         navController       = navController,
-        startDestination    = ROUTE_SELECT,
+        startDestination    = ROUTE_HOME,
         enterTransition     = { fadeIn(tween(220)) },
         exitTransition      = { fadeOut(tween(160)) },
         popEnterTransition  = { fadeIn(tween(220)) },
         popExitTransition   = { fadeOut(tween(160)) }
     ) {
-
-        // Initial server chooser. The selected section becomes the app's active entry point.
-        composable(ROUTE_SELECT) {
-            com.cinema.ui.screens.ServerSelectionScreen(
-                onInternalClick = {
-                    navController.navigate(ROUTE_INTERNAL) {
-                        popUpTo(ROUTE_SELECT) { inclusive = true }
-                        launchSingleTop = true
-                    }
-                },
-                onGlobalClick = {
-                    navController.navigate(ROUTE_HOME) {
-                        popUpTo(ROUTE_SELECT) { inclusive = true }
-                        launchSingleTop = true
-                    }
-                }
-            )
-        }
 
         // Home
         composable(ROUTE_HOME) {
@@ -197,16 +180,20 @@ fun CinemaNavigation() {
         // CCloud-backed Internal Server. UI and player remain Cinema-native.
         composable(ROUTE_INTERNAL) {
             com.cinema.ui.screens.InternalServerScreen(
-                onGlobalClick = {
-                    if (!navController.popBackStack(ROUTE_HOME, false)) {
-                        navController.navigate(ROUTE_HOME) { launchSingleTop = true }
-                    }
-                },
+                onGlobalClick = { navController.popBackStack(ROUTE_HOME, false) },
+                onLibraryClick = { navController.navigate(ROUTE_INTERNAL_LIBRARY) },
                 onMediaClick = { item ->
                     navController.navigate(
                         "internal_detail?id=${item.id}&series=${item.isSeries}&title=${Uri.encode(item.title)}"
                     )
                 }
+            )
+        }
+
+        composable(ROUTE_INTERNAL_LIBRARY) {
+            com.cinema.ui.screens.InternalLibraryScreen(
+                onBack = { navController.popBackStack() },
+                onMediaClick = { item -> navController.navigate("internal_detail?id=${item.id}&series=${item.isSeries}&title=${Uri.encode(item.title)}") }
             )
         }
 
@@ -224,6 +211,9 @@ fun CinemaNavigation() {
                 fallbackTitle = entry.arguments?.getString("title").orEmpty(),
                 onBack = { navController.popBackStack() },
                 onPlay = { url, title, isSeries, season, episode ->
+                    com.cinema.data.internal.InternalCatalogStore.get(
+                        entry.arguments?.getInt("id") ?: 0, isSeries
+                    )?.let { com.cinema.data.internal.InternalLibrary.recordPlay(context, it) }
                     navController.navigate(
                         "player?url=${Uri.encode(url)}&title=${Uri.encode(title)}&tmdb=&tv=$isSeries" +
                             "&season=${season ?: ""}&episode=${episode ?: ""}&internal=true"
