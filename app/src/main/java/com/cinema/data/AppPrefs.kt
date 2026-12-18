@@ -113,6 +113,10 @@ object AppPrefs {
     private fun prefs(context: Context) =
         context.applicationContext.getSharedPreferences(FILE, Context.MODE_PRIVATE)
 
+    /** Keep legacy keys for Global; Internal player preferences use an isolated namespace. */
+    private fun playerKey(key: String, source: String): String =
+        if (source.equals("internal", ignoreCase = true)) "internal_$key" else key
+
     // ── TMDB ──────────────────────────────────────────────────────────────
     // The TMDB key is fixed by the project (BuildConfig). It is not user-editable and is
     // never shown in the UI, logs or error messages.
@@ -132,19 +136,19 @@ object AppPrefs {
     }
 
     // ── Subtitle language ─────────────────────────────────────────────────
-    fun subtitleLang(context: Context): String =
-        prefs(context).getString(KEY_SUBTITLE_LANG, "en") ?: "en"
+    fun subtitleLang(context: Context, source: String = "global"): String =
+        prefs(context).getString(playerKey(KEY_SUBTITLE_LANG, source), "en") ?: "en"
 
-    fun setSubtitleLang(context: Context, code: String) {
-        prefs(context).edit().putString(KEY_SUBTITLE_LANG, code).apply()
+    fun setSubtitleLang(context: Context, code: String, source: String = "global") {
+        prefs(context).edit().putString(playerKey(KEY_SUBTITLE_LANG, source), code).apply()
     }
 
     /** Offset applied while converting external SRT/VTT/ASS subtitle files. */
-    fun subtitleDelayMs(context: Context): Int =
-        prefs(context).getInt(KEY_SUBTITLE_DELAY_MS, 0).coerceIn(-5000, 5000)
+    fun subtitleDelayMs(context: Context, source: String = "global"): Int =
+        prefs(context).getInt(playerKey(KEY_SUBTITLE_DELAY_MS, source), 0).coerceIn(-5000, 5000)
 
-    fun setSubtitleDelayMs(context: Context, value: Int) {
-        prefs(context).edit().putInt(KEY_SUBTITLE_DELAY_MS, value.coerceIn(-5000, 5000)).apply()
+    fun setSubtitleDelayMs(context: Context, value: Int, source: String = "global") {
+        prefs(context).edit().putInt(playerKey(KEY_SUBTITLE_DELAY_MS, source), value.coerceIn(-5000, 5000)).apply()
     }
 
     // ── Content language ──────────────────────────────────────────────────
@@ -156,43 +160,43 @@ object AppPrefs {
     }
 
     // ── Playback speed ────────────────────────────────────────────────────
-    fun playbackSpeed(context: Context): Float =
-        prefs(context).getFloat(KEY_PLAYBACK_SPEED, 1.0f)
+    fun playbackSpeed(context: Context, source: String = "global"): Float =
+        prefs(context).getFloat(playerKey(KEY_PLAYBACK_SPEED, source), 1.0f)
 
-    fun setPlaybackSpeed(context: Context, speed: Float) {
-        prefs(context).edit().putFloat(KEY_PLAYBACK_SPEED, speed).apply()
+    fun setPlaybackSpeed(context: Context, speed: Float, source: String = "global") {
+        prefs(context).edit().putFloat(playerKey(KEY_PLAYBACK_SPEED, source), speed).apply()
     }
 
     // ── Auto-play ─────────────────────────────────────────────────────────
-    fun autoPlay(context: Context): Boolean =
-        prefs(context).getBoolean(KEY_AUTO_PLAY, false)
+    fun autoPlay(context: Context, source: String = "global"): Boolean =
+        prefs(context).getBoolean(playerKey(KEY_AUTO_PLAY, source), false)
 
-    fun setAutoPlay(context: Context, v: Boolean) {
-        prefs(context).edit().putBoolean(KEY_AUTO_PLAY, v).apply()
+    fun setAutoPlay(context: Context, v: Boolean, source: String = "global") {
+        prefs(context).edit().putBoolean(playerKey(KEY_AUTO_PLAY, source), v).apply()
     }
 
     // ── Skip intro ────────────────────────────────────────────────────────
-    fun skipIntro(context: Context): Boolean =
-        prefs(context).getBoolean(KEY_SKIP_INTRO, false)
+    fun skipIntro(context: Context, source: String = "global"): Boolean =
+        prefs(context).getBoolean(playerKey(KEY_SKIP_INTRO, source), false)
 
-    fun setSkipIntro(context: Context, v: Boolean) {
-        prefs(context).edit().putBoolean(KEY_SKIP_INTRO, v).apply()
+    fun setSkipIntro(context: Context, v: Boolean, source: String = "global") {
+        prefs(context).edit().putBoolean(playerKey(KEY_SKIP_INTRO, source), v).apply()
     }
 
     // ── Gesture seek ─────────────────────────────────────────────────────
-    fun gestureSeek(context: Context): Boolean =
-        prefs(context).getBoolean(KEY_GESTURE_SEEK, true)
+    fun gestureSeek(context: Context, source: String = "global"): Boolean =
+        prefs(context).getBoolean(playerKey(KEY_GESTURE_SEEK, source), true)
 
-    fun setGestureSeek(context: Context, v: Boolean) {
-        prefs(context).edit().putBoolean(KEY_GESTURE_SEEK, v).apply()
+    fun setGestureSeek(context: Context, v: Boolean, source: String = "global") {
+        prefs(context).edit().putBoolean(playerKey(KEY_GESTURE_SEEK, source), v).apply()
     }
 
     // ── Seek seconds ──────────────────────────────────────────────────────
-    fun seekSeconds(context: Context): Int =
-        prefs(context).getInt(KEY_SEEK_SECONDS, 10)
+    fun seekSeconds(context: Context, source: String = "global"): Int =
+        prefs(context).getInt(playerKey(KEY_SEEK_SECONDS, source), 10)
 
-    fun setSeekSeconds(context: Context, v: Int) {
-        prefs(context).edit().putInt(KEY_SEEK_SECONDS, v).apply()
+    fun setSeekSeconds(context: Context, v: Int, source: String = "global") {
+        prefs(context).edit().putInt(playerKey(KEY_SEEK_SECONDS, source), v).apply()
     }
 
     // ── Appearance ────────────────────────────────────────────────────────
@@ -218,17 +222,19 @@ object AppPrefs {
     }
 
     // ── Player: show remaining time instead of total duration ─────────────
-    fun showRemaining(context: Context): Boolean = prefs(context).getBoolean(KEY_SHOW_REMAINING, false)
+    fun showRemaining(context: Context, source: String = "global"): Boolean =
+        prefs(context).getBoolean(playerKey(KEY_SHOW_REMAINING, source), false)
 
-    fun setShowRemaining(context: Context, v: Boolean) {
-        prefs(context).edit().putBoolean(KEY_SHOW_REMAINING, v).apply()
+    fun setShowRemaining(context: Context, v: Boolean, source: String = "global") {
+        prefs(context).edit().putBoolean(playerKey(KEY_SHOW_REMAINING, source), v).apply()
     }
 
     /** Open the player in landscape fullscreen right away (like MX Player). */
-    fun autoFullscreen(context: Context): Boolean = prefs(context).getBoolean(KEY_AUTO_FULLSCREEN, true)
+    fun autoFullscreen(context: Context, source: String = "global"): Boolean =
+        prefs(context).getBoolean(playerKey(KEY_AUTO_FULLSCREEN, source), true)
 
-    fun setAutoFullscreen(context: Context, v: Boolean) {
-        prefs(context).edit().putBoolean(KEY_AUTO_FULLSCREEN, v).apply()
+    fun setAutoFullscreen(context: Context, v: Boolean, source: String = "global") {
+        prefs(context).edit().putBoolean(playerKey(KEY_AUTO_FULLSCREEN, source), v).apply()
     }
 
     /** Last chosen play source: index in Server2.servers, or servers.size = torrent. */
