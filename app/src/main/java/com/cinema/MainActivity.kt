@@ -6,53 +6,54 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.CalendarMonth
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Home
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import androidx.navigation.compose.currentBackStackEntryAsState
-import com.cinema.ui.components.BottomBarItem
-import com.cinema.ui.components.CinemaBottomBar
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.statusBars
-import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.navigation.NamedNavArgument
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.cinema.data.AppPrefs
 import com.cinema.data.UiPrefs
 import com.cinema.data.api.TmdbConfig
 import com.cinema.data.model.MediaItem
-import com.cinema.viewmodel.BrowseKind
+import com.cinema.ui.components.BottomBarItem
+import com.cinema.ui.components.CinemaBottomBar
 import com.cinema.ui.screens.CollectionScreen
 import com.cinema.ui.screens.DetailScreen
 import com.cinema.ui.screens.HomeScreen
 import com.cinema.ui.screens.PersonScreen
 import com.cinema.ui.screens.PlayerScreen
+import com.cinema.ui.screens.ServerSelectionScreen
 import com.cinema.ui.screens.SettingsScreen
 import com.cinema.ui.theme.CinemaTheme
+import com.cinema.viewmodel.BrowseKind
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -78,6 +79,8 @@ class MainActivity : ComponentActivity() {
 
 // ── Routes ────────────────────────────────────────────────────────────────────
 
+/** Entry screen: the person picks Internal or Global. Nothing else is reachable without this choice. */
+private const val ROUTE_SERVER   = "server"
 private const val ROUTE_HOME     = "home"
 private const val ROUTE_SETTINGS = "settings"
 private const val ROUTE_ACCOUNT  = "account"
@@ -113,6 +116,9 @@ private fun browseRoute(kind: BrowseKind, isTv: Boolean, id: Int, min: Int, name
 private fun personRoute(id: Int, name: String) =
     "person?id=$id&name=${Uri.encode(name)}"
 
+private fun internalDetailRoute(id: Int, isSeries: Boolean, title: String) =
+    "internal_detail?id=$id&series=$isSeries&title=${Uri.encode(title)}"
+
 // ── Navigation ────────────────────────────────────────────────────────────────
 
 @Composable
@@ -120,7 +126,7 @@ fun CinemaNavigation() {
     val navController = rememberNavController()
     val context = androidx.compose.ui.platform.LocalContext.current
 
-    // Bottom bar on the main pages: Home, Downloads, History and Series Calendar.
+    // Bottom bar on the Global main pages: Home, Downloads, History and Series Calendar.
     val backStack by navController.currentBackStackEntryAsState()
     val currentRoute = backStack?.destination?.route
     val barItems = remember {
@@ -157,13 +163,22 @@ fun CinemaNavigation() {
     // Short fades instead of the default 700ms transition: quicker, no heavy motion.
     NavHost(
         navController       = navController,
-        startDestination    = ROUTE_HOME,
+        startDestination    = ROUTE_SERVER,
         enterTransition     = { fadeIn(tween(220)) },
         exitTransition      = { fadeOut(tween(160)) },
         popEnterTransition  = { fadeIn(tween(220)) },
         popExitTransition   = { fadeOut(tween(160)) }
     ) {
 
+        // Server choice: the two worlds are separate. Internal never shows Global pages and vice versa.
+        composable(ROUTE_SERVER) {
+            ServerSelectionScreen(
+                onInternalClick = { navController.navigate(ROUTE_INTERNAL) },
+                onGlobalClick = { navController.navigate(ROUTE_HOME) }
+            )
+        }
+
+        // ── Global server ────────────────────────────────────────────────
         // Home
         composable(ROUTE_HOME) {
             HomeScreen(
@@ -174,51 +189,6 @@ fun CinemaNavigation() {
                 onSettingsClick = { navController.navigate(ROUTE_SETTINGS) },
                 onAccountClick  = { navController.navigate(ROUTE_ACCOUNT) },
                 onInternalServerClick = { navController.navigate(ROUTE_INTERNAL) }
-            )
-        }
-
-        // CCloud-backed Internal Server. UI and player remain Cinema-native.
-        composable(ROUTE_INTERNAL) {
-            com.cinema.ui.screens.InternalServerScreen(
-                onGlobalClick = { navController.popBackStack(ROUTE_HOME, false) },
-                onLibraryClick = { navController.navigate(ROUTE_INTERNAL_LIBRARY) },
-                onMediaClick = { item ->
-                    navController.navigate(
-                        "internal_detail?id=${item.id}&series=${item.isSeries}&title=${Uri.encode(item.title)}"
-                    )
-                }
-            )
-        }
-
-        composable(ROUTE_INTERNAL_LIBRARY) {
-            com.cinema.ui.screens.InternalLibraryScreen(
-                onBack = { navController.popBackStack() },
-                onMediaClick = { item -> navController.navigate("internal_detail?id=${item.id}&series=${item.isSeries}&title=${Uri.encode(item.title)}") }
-            )
-        }
-
-        composable(
-            route = ROUTE_INTERNAL_DETAIL,
-            arguments = listOf(
-                navArgument("id") { type = NavType.IntType },
-                navArgument("series") { type = NavType.BoolType; defaultValue = false },
-                stringArg("title")
-            )
-        ) { entry ->
-            com.cinema.ui.screens.InternalDetailScreen(
-                id = entry.arguments?.getInt("id") ?: 0,
-                isSeries = entry.arguments?.getBoolean("series") ?: false,
-                fallbackTitle = entry.arguments?.getString("title").orEmpty(),
-                onBack = { navController.popBackStack() },
-                onPlay = { url, title, isSeries, season, episode ->
-                    com.cinema.data.internal.InternalCatalogStore.get(
-                        entry.arguments?.getInt("id") ?: 0, isSeries
-                    )?.let { com.cinema.data.internal.InternalLibrary.recordPlay(context, it) }
-                    navController.navigate(
-                        "player?url=${Uri.encode(url)}&title=${Uri.encode(title)}&tmdb=&tv=$isSeries" +
-                            "&season=${season ?: ""}&episode=${episode ?: ""}&internal=true"
-                    )
-                }
             )
         }
 
@@ -339,7 +309,70 @@ fun CinemaNavigation() {
             }
         }
 
-        // Player
+        // Person
+        composable(
+            route     = ROUTE_PERSON,
+            arguments = listOf(
+                navArgument("id") { type = NavType.IntType; defaultValue = 0 },
+                stringArg("name")
+            )
+        ) { entry ->
+            PersonScreen(
+                personId     = entry.arguments?.getInt("id") ?: 0,
+                fallbackName = entry.arguments?.getString("name").orEmpty(),
+                onBack       = { navController.popBackStack() },
+                onTitleClick = { item -> navController.navigate(detailRoute(item)) }
+            )
+        }
+
+        // ── Internal server (separate world: its own catalog and library) ──
+        composable(ROUTE_INTERNAL) {
+            com.cinema.ui.screens.InternalServerScreen(
+                onGlobalClick = {
+                    navController.navigate(ROUTE_HOME) {
+                        popUpTo(ROUTE_SERVER) { inclusive = true }
+                    }
+                },
+                onLibraryClick = { navController.navigate(ROUTE_INTERNAL_LIBRARY) },
+                onMediaClick = { item ->
+                    navController.navigate(internalDetailRoute(item.id, item.isSeries, item.title))
+                }
+            )
+        }
+
+        composable(ROUTE_INTERNAL_LIBRARY) {
+            com.cinema.ui.screens.InternalLibraryScreen(
+                onBack = { navController.popBackStack() },
+                onMediaClick = { item -> navController.navigate(internalDetailRoute(item.id, item.isSeries, item.title)) }
+            )
+        }
+
+        composable(
+            route = ROUTE_INTERNAL_DETAIL,
+            arguments = listOf(
+                navArgument("id") { type = NavType.IntType },
+                navArgument("series") { type = NavType.BoolType; defaultValue = false },
+                stringArg("title")
+            )
+        ) { entry ->
+            com.cinema.ui.screens.InternalDetailScreen(
+                id = entry.arguments?.getInt("id") ?: 0,
+                isSeries = entry.arguments?.getBoolean("series") ?: false,
+                fallbackTitle = entry.arguments?.getString("title").orEmpty(),
+                onBack = { navController.popBackStack() },
+                onPlay = { url, title, isSeries, season, episode ->
+                    com.cinema.data.internal.InternalCatalogStore.get(
+                        entry.arguments?.getInt("id") ?: 0, isSeries
+                    )?.let { com.cinema.data.internal.InternalLibrary.recordPlay(context, it) }
+                    navController.navigate(
+                        "player?url=${Uri.encode(url)}&title=${Uri.encode(title)}&tmdb=&tv=$isSeries" +
+                            "&season=${season ?: ""}&episode=${episode ?: ""}&internal=true"
+                    )
+                }
+            )
+        }
+
+        // Player (shared by both worlds; `internal=true` keeps its progress separate)
         composable(
             route     = ROUTE_PLAYER,
             arguments = listOf(stringArg("url"), stringArg("title"), stringArg("tmdb"),
@@ -355,22 +388,6 @@ fun CinemaNavigation() {
                 episode = entry.arguments?.getString("episode")?.toIntOrNull(),
                 allowExternalUrl = entry.arguments?.getBoolean("internal") == true,
                 onBack = { navController.popBackStack() }
-            )
-        }
-
-        // Person
-        composable(
-            route     = ROUTE_PERSON,
-            arguments = listOf(
-                navArgument("id") { type = NavType.IntType; defaultValue = 0 },
-                stringArg("name")
-            )
-        ) { entry ->
-            PersonScreen(
-                personId     = entry.arguments?.getInt("id") ?: 0,
-                fallbackName = entry.arguments?.getString("name").orEmpty(),
-                onBack       = { navController.popBackStack() },
-                onTitleClick = { item -> navController.navigate(detailRoute(item)) }
             )
         }
     }
