@@ -3,6 +3,7 @@
 Android (Kotlin + Jetpack Compose) client for the VidAPI catalog, TMDB, AniList and the Cinezo player.
 
 ## Design: Premium Liquid Glass
+- `ui/components/ServerModeSwitch.kt` provides the animated gold Internal / Global selector used in the two catalogue headers.
 
 The whole UI uses one design system (`app/src/main/java/com/cinema/ui`):
 
@@ -46,3 +47,8 @@ gradle :app:assembleDebug
 ```
 
 CI: `.github/workflows/android-build.yml` (Java 17, Gradle 8.7, compileSdk 35).
+
+
+## Network architecture
+
+Cinema is an Android client. Catalogue and metadata requests are made directly from the app to their configured HTTPS APIs; the project does not require a Cinema-owned VPS, Docker host, or Cloudflare Worker. Playback is handed directly to the in-app player or the selected provider's supported player URL. Third-party APIs may still change, rate-limit, or require their own credentials and permissions.

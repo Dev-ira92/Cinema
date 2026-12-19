@@ -84,3 +84,170 @@
 - تایمر خواب در منوی پخش‌کننده: ۱۵ / ۳۰ / ۶۰ دقیقه، بعد پخش متوقف می‌شود
 - لاگ عیب‌یابی زیرنویس: `adb logcat -s CinemaSubs` اگر پاسخ TSDB خوانده نشود، ابتدای پاسخ واقعی را چاپ می‌کند
 - تست‌های واحد برای تبدیل زیرنویس (SRT/ASS/VTT) و زمان دلخواه (app/src/test)؛ اجرا: ./gradlew testDebugUnitTest
+
+
+## Direct-client UI update
+- Added a reusable animated gold Internal / Global selector.
+- Replaced the Global home header's static Internal chip with the selector.
+- Added the same selector to the Internal catalogue header while preserving the library shortcut.
+- Documented that Cinema does not require its own backend server; configured APIs are called directly by the Android app.
+
+## Version 19 — Glass playback source selector
+- Added `GlassServerSelector`, an animated compact glass-style selector for playback sources.
+- Replaced the plain source chips on the movie/episode detail screen with the new selector.
+- Kept the existing source indices, saved playback-source preference, torrent action, and playback callbacks unchanged.
+- No backend, proxy, or server dependency was introduced.
+
+## Version 20 — Responsive Glass Server Picker
+- Reworked the playback source selector into a horizontally scrollable glass-chip row for narrow phone screens.
+- Added a clear selected-state checkmark, stronger gold contrast, and radio-button accessibility semantics.
+- Placed source selection inside a dedicated glass panel with the currently selected source label.
+- Clamped the persisted source index to a valid range to prevent invalid negative selections.
+- Kept playback URL generation, source ordering, torrent behavior, subtitle flow, and the existing player callback unchanged.
+
+
+## Version 21 — Responsive glass player controls
+- Repositioned the audio / subtitle / quality panel as a centered, mobile-friendly glass dialog with a wider maximum width and a scrollable content area.
+- Added a clear close action to the playback settings panel while keeping outside-tap dismissal.
+- Added a subtle glass backing to the playback title and stream-information label for better contrast over bright scenes.
+- Preserved the existing ExoPlayer track selection, quality override, subtitle search/download, subtitle delay, and playback behavior.
+- Quality options remain limited to actual video tracks exposed by the current stream; no fake quality choices were added.
+
+
+## Version 22 – Player source indicator and subtitle access
+- Added a compact Internal/Global source indicator to the player title panel.
+- Kept the audio/subtitle panel accessible even when the current stream has no embedded tracks, so users can still search for and add external subtitles.
+- Playback and stream selection logic were not changed.
+
+## Version 23 — Responsive track and subtitle controls
+- Added live track counts to the Quality, Audio, and Subtitle tabs so users can see which track types the current stream actually exposes.
+- Made the settings tabs, preferred subtitle-language chips, and subtitle-delay chips horizontally scrollable on narrow screens instead of allowing them to overflow.
+- Added a clear count heading for subtitles already downloaded and saved on the device.
+- Kept TSDB lookup, offline subtitle caching, track selection, and playback behavior unchanged.
+
+
+## Version 24 — Cinematic home polish
+- Added a subtle bottom gradient to poster artwork to give rails a more cinematic finish and improve contrast near the lower edge.
+- Refined the home logo tile with a restrained gold gradient and border to better match Cinema's glass-and-gold identity.
+- Kept poster sizing/cropping, ratings, navigation, search, API calls, and playback behavior unchanged.
+
+
+## Version 25 — Detail actions layout
+- DetailScreen: grouped the Download and Subtitle actions into an equal-width, side-by-side glass action row.
+- Subtitle action now uses the Translate icon; existing download/subtitle callbacks and sheet behavior are unchanged.
+
+
+## Version 26 — Cast and crew presentation
+- Added a compact count chip to the Directors/Creators and Cast section headers on the detail screen.
+- Added a restrained gold portrait accent to people cards to better connect cast and crew rails to Cinema's visual identity.
+- Kept person navigation, credit data, list contents, and recommendation behavior unchanged.
+
+
+
+## Version 27 — Browse header polish
+- Reworked the Browse/See All screen header into a compact subtle-glass panel with a clearer title hierarchy.
+- Added context-aware helper text and a live result count when browse results are available.
+- Kept browse categories, pagination, collection navigation, and data loading behavior unchanged.
+
+## Version 28 — Search results polish
+- Added a compact glass summary above search results for title and people searches.
+- Shows the number of currently loaded results and a searching state when the first page is loading.
+- Kept search scopes, filters, pagination, result cards, and ViewModel behavior unchanged.
+
+## Version 29 – Downloads library polish
+- Reworked the downloads header into a compact glass summary panel.
+- Added saved-file count, locally stored size, and active/queued task count.
+- Refined the empty-library message.
+- Preserved HLS, torrent, Android DownloadManager, queue, playback, and deletion behavior.
+
+## Version 30 – Settings hub polish
+- Added a concise settings introduction.
+- Added a trailing navigation indicator to settings category cards.
+- Allowed category summaries to wrap to two lines for better readability on narrow screens.
+- No settings behavior or preference storage was changed.
+
+## Version 31 – Torrent source status overview
+- Added a settings summary showing how many of the three personal tracker connections have both a URL and credential configured.
+- Added the count of enabled search providers.
+- Clearly labels these values as local configuration only; no remote reachability or successful authentication is claimed.
+- Kept tracker credentials, HTTPS validation, provider order, enable/disable controls, and search behavior unchanged.
+
+## Version 32 – Subtitle library retention
+- Fixed subtitle-library persistence so a new TSDB search no longer replaces previously downloaded subtitles for the same movie or episode.
+- Newly downloaded subtitles appear first; duplicate local-file entries are removed.
+- Capped each title's saved-subtitle index at 40 entries to keep local preference storage bounded; subtitle files themselves remain in app-private storage.
+- Added unit tests for retention, ordering, deduplication, and the index limit.
+
+## Version 33 — Saved subtitles visible in the detail sheet
+- The subtitle sheet now loads previously downloaded subtitles when opened for the selected movie or TV episode.
+- After a new TSDB search/download, the sheet refreshes from the persistent saved library instead of showing only the latest batch.
+- Uses the same TMDB-or-release-name identity for opening, searching, and reading saved subtitles; no playback or download format behavior changed.
+
+
+## Version 34 — saved subtitle removal
+- `app/src/main/java/com/cinema/data/api/SubtitleRepository.kt` — added safe removal of one saved subtitle entry; validates that the file is inside the app-private TSDB subtitle directory and preserves shared files still referenced by another title.
+- `app/src/main/java/com/cinema/ui/screens/PlayerScreen.kt` — added a confirmation action beside each saved subtitle and refreshes the visible list after removal.
+
+
+## Version 35 — saved subtitle language filters
+- PlayerScreen: added compact filters for all, Persian, English, and other languages in the saved TSDB subtitle list.
+- Added an empty-state message when the selected language has no saved subtitles.
+- Filtering is presentation-only; saved files, download order, playback selection, and deletion behavior remain unchanged.
+
+
+## Version 36 — subtitle library refresh
+- `app/src/main/java/com/cinema/ui/screens/PlayerScreen.kt` — after a TSDB search, reloads the complete persisted subtitle index instead of showing only the latest search batch; older saved subtitles remain visible and the empty-result message distinguishes “no new result” from an empty library.
+- `CHANGES.md` and `FILES.md` — version 36 notes.
+- Validation: source-level change only; Android build and device playback were not run.
+
+## Version 37 — subtitle metadata labels
+- `app/src/main/java/com/cinema/ui/screens/PlayerScreen.kt` — normalizes common ISO language codes into readable native-language labels in the saved subtitle list and player track label (for example `fa`/`fas`/`per` → فارسی and `en`/`eng` → English).
+- Saved subtitles marked as hearing-impaired now show an explicit `HI`/ناشنوایان marker; blank release names use a readable fallback.
+- No download, persistence, filtering, deletion, or playback-selection behavior was changed.
+- Validation: source-level change only; Android build and device playback were not run.
+
+
+## Version 38 — preferred subtitle ordering
+- `app/src/main/java/com/cinema/ui/screens/PlayerScreen.kt` — sorts the currently visible saved-subtitle list with the selected preferred language first, then non-HI entries, then entries with a release label. Existing newest-first persistence order is retained for entries tied on these criteria.
+- Filtering, saved files, download order, deletion, and playback selection behavior are unchanged.
+- Validation: source-level change only; Android build and device playback were not run.
+
+
+## Version 39 — subtitle search relevance ranking
+- `app/src/main/java/com/cinema/data/api/SubtitleRepository.kt` — normalizes common ISO-639 two/three-letter aliases (including `fa`/`fas`/`per` and `en`/`eng`) before preferred-language ranking; preserves player-format preference, HI preference, and original provider order for ties.
+- `app/src/test/java/com/cinema/data/Api/SubtitleRepositoryTest.kt` — adds coverage for language aliases and empty preferred-language behavior.
+- Search endpoints, download limits, saved-library persistence, and playback behavior are unchanged.
+- Validation: source-level change; Android unit tests/build were not run.
+
+
+## Version 40 — files changed
+- UPDATED `app/src/main/java/com/cinema/data/api/SubtitleRepository.kt` — adds optional release-name similarity scoring and uses it as a tie-breaker after preferred language and player format.
+- UPDATED `app/src/main/java/com/cinema/ui/screens/DetailScreen.kt` — passes the movie title or TV title plus season/episode as the release hint for TSDB ranking.
+- UPDATED `app/src/test/java/com/cinema/data/Api/SubtitleRepositoryTest.kt` — adds tests for title/release matching and ignored generic quality/codec tokens.
+- UPDATED `CHANGES.md` and `FILES.md`.
+
+## Version 41 — TSDB duplicate-download protection
+- `app/src/main/java/com/cinema/data/api/SubtitleRepository.kt` — removes repeated provider entries by subtitle ID before downloading; reuses an existing non-empty cached WebVTT file instead of downloading the same subtitle again; invalid cached files are discarded and fetched again.
+- `app/src/test/java/com/cinema/data/Api/SubtitleRepositoryTest.kt` — adds tests for duplicate provider IDs and cached WebVTT validation.
+- Existing saved-library merging, ranking, and player behavior remain unchanged.
+
+
+## Version 42 — subtitle storage management
+- `app/src/main/java/com/cinema/data/api/SubtitleRepository.kt` — adds storage statistics for the app-private TSDB subtitle directory and identifies files that are not referenced by any saved-title index. Adds a guarded cleanup operation that deletes only unreferenced regular files inside that directory.
+- `app/src/main/java/com/cinema/ui/screens/SettingsScreen.kt` — adds subtitle storage usage and a confirmation-protected cleanup action under Settings → Storage. The UI refreshes the usage summary after cleanup.
+- Saved subtitle entries and files referenced by any title are preserved; no broad cache or download deletion is performed.
+- Validation: ZIP integrity and source inspection completed; Android build and device tests were not run.
+
+
+## Version 43 — subtitle storage integration hardening
+- `app/src/main/java/com/cinema/data/api/SubtitleRepository.kt` — subtitle downloads are now written to a temporary file in the same private directory, checked for a WebVTT header, and renamed into the final cache path only after the complete content is ready. Failed writes leave no partial final subtitle.
+- `app/src/test/java/com/cinema/data/Api/SubtitleRepositoryTest.kt` — adds coverage for rejecting invalid content and confirming that only a complete WebVTT file is committed.
+- Existing TSDB ranking, duplicate avoidance, saved-library indexes, cleanup boundaries, and player behavior remain unchanged.
+- Validation: source inspection and ZIP integrity completed; Android build and device tests were not run.
+
+
+## Version 44 — subtitle final hardening
+- `app/src/main/java/com/cinema/data/api/SubtitleRepository.kt` — temporary in-progress `.tmp` files are excluded from storage statistics and orphan cleanup so a cleanup action cannot remove an active download. WebVTT validation now requires an exact first-line header (allowing a UTF-8 BOM), rather than accepting strings that merely begin with `WEBVTT`.
+- The atomic writer now uses a unique temporary file and replaces the destination with an atomic move when supported, falling back to a replacement move without deleting the previous valid file first.
+- `app/src/test/java/com/cinema/data/Api/SubtitleRepositoryTest.kt` — adds regression tests for preserving a valid cached subtitle after a failed replacement, temporary-file cleanup exclusion, and strict WebVTT header validation; clarifies that provider deduplication is by unique subtitle ID.
+- Final source review completed. Android Gradle build and device tests could not be run in this environment because neither a Gradle executable nor the Gradle wrapper script/JAR is present in the project.
