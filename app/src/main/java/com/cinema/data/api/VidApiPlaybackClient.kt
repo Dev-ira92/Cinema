@@ -2,6 +2,7 @@ package com.cinema.data.api
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
@@ -45,7 +46,7 @@ object VidApiPlaybackClient {
                     buildList {
                         for (i in 0 until urls.length()) {
                             val stream = urls.optString(i).trim()
-                            val parsed = runCatching { okhttp3.HttpUrl.get(stream) }.getOrNull() ?: continue
+                            val parsed = stream.toHttpUrlOrNull() ?: continue
                             if (parsed.isHttps) add(CineProResolvedSource(
                                 id = "vidapi_$i", provider = "VidApi", quality = data.optString("file_name", "کیفیت نامشخص"),
                                 type = if (stream.substringBefore('?').endsWith(".mp4", true)) "mp4" else "hls", url = stream
