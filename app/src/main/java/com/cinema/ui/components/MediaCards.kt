@@ -229,6 +229,15 @@ fun GlassPersonCard(
                     modifier = Modifier.fillMaxSize()
                 )
             }
+            // Small brand accent makes cast portraits feel connected to Cinema's gold theme.
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(3.dp)
+                    .size(10.dp)
+                    .background(CinemaGold, CircleShape)
+                    .border(1.5.dp, CinemaCard, CircleShape)
+            )
         }
         Text(
             text = name,
