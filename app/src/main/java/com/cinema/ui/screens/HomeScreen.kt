@@ -46,6 +46,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.text.font.FontWeight
@@ -219,7 +220,13 @@ private fun HomeHeader(onSettingsClick: () -> Unit, onAccountClick: () -> Unit, 
         Box(
             modifier = Modifier
                 .size(46.dp)
-                .background(CinemaPrimary.copy(alpha = 0.16f), CinemaShapes.medium),
+                .background(
+                    Brush.linearGradient(
+                        listOf(CinemaPrimary.copy(alpha = 0.30f), CinemaPrimary.copy(alpha = 0.08f))
+                    ),
+                    CinemaShapes.medium
+                )
+                .border(1.dp, CinemaPrimary.copy(alpha = 0.42f), CinemaShapes.medium),
             contentAlignment = Alignment.Center
         ) {
             androidx.compose.foundation.Image(
