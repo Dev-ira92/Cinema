@@ -2109,8 +2109,8 @@ private fun CompatWebPlayer(
                             val u = req.url
                             if (u.scheme != "http" && u.scheme != "https") return true   // intent:, market: …
                             // Server 2 hops across several hosts: only block unknown hosts on the normal path.
-                            if (interactive) return !Server2.isAllowedUrl(u.toString(), context)
-                            return !(Server2.isAllowedUrl(u.toString(), context) || (allowExternalUrl && u.scheme in setOf("https", "http") && !u.host.isNullOrBlank()))
+                            if (interactive) return !Server2.isAllowedUrl(u.toString(), ctx)
+                            return !(Server2.isAllowedUrl(u.toString(), ctx) || (allowExternalUrl && u.scheme in setOf("https", "http") && !u.host.isNullOrBlank()))
                         }
 
                         // Passive look at the page's requests (no script injection, so the captcha is untouched).
