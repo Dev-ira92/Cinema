@@ -1,6 +1,8 @@
 package com.cinema.data.api
 
 import android.net.Uri
+import android.content.Context
+import com.cinema.data.AppPrefs
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
 
@@ -26,7 +28,7 @@ object Server2 {
     /** Cinezo remains the only legacy provider whose media URL is supported by the extractor. */
     val extractableIndex: Int get() = servers.indexOfFirst { it.id == "s1" }.coerceAtLeast(0)
 
-    private val ALLOWED_HOSTS = setOf(HOST, HOST2, "vidfast.vc", HOST3, VIDLINK_HOST, "www.vidlink.pro", VIDSRC_HOST, "www.$VIDSRC_HOST")
+    private val ALLOWED_HOSTS = setOf(HOST, HOST2, "vidfast.vc", HOST3, VIDLINK_HOST, "www.vidlink.pro", VIDSRC_HOST, "www.$VIDSRC_HOST", "cine.su", "www.cine.su")
     private fun digits(id: String?): String? = id?.filter { it.isDigit() }?.ifBlank { null }
     private fun enc(value: String): String = URLEncoder.encode(value, StandardCharsets.UTF_8.name())
     private fun vidLinkOptions(title: String? = null, poster: String? = null, tv: Boolean = false): String {
@@ -105,9 +107,22 @@ object Server2 {
 
     private fun dsLang(lang: String): String = if (lang.isBlank()) "" else "?ds_lang=$lang"
 
-    fun isAllowedUrl(url: String): Boolean {
+    fun isAllowedUrl(url: String, context: Context? = null): Boolean {
         val uri = runCatching { Uri.parse(url) }.getOrNull() ?: return false
-        return uri.scheme in setOf("https", "http") && uri.host?.lowercase() in ALLOWED_HOSTS
+        val host = uri.host?.lowercase() ?: return false
+        val configuredHosts = context?.let { ctx ->
+            listOf(AppPrefs.cineProBaseUrl(ctx), AppPrefs.vidSrcScraperBaseUrl(ctx))
+                .mapNotNull { value -> runCatching { Uri.parse(value).host?.lowercase() }.getOrNull() }
+        }.orEmpty()
+        val trustedStreamHost = context?.let { AppPrefs.isBackendStreamHost(it, host) } == true
+        return uri.scheme in setOf("https", "http") && (host in ALLOWED_HOSTS || host in configuredHosts || trustedStreamHost)
+    }
+
+    fun isConfiguredBackendUrl(url: String, context: Context): Boolean {
+        val host = runCatching { Uri.parse(url).host?.lowercase() }.getOrNull() ?: return false
+        val configured = listOf(AppPrefs.cineProBaseUrl(context), AppPrefs.vidSrcScraperBaseUrl(context))
+            .mapNotNull { value -> runCatching { Uri.parse(value).host?.lowercase() }.getOrNull() }
+        return host in configured || AppPrefs.isBackendStreamHost(context, host)
     }
 
     /** VidLink and VidSrc are full-page embed players; render them in the in-app WebView. */
@@ -117,6 +132,13 @@ object Server2 {
     fun isVidSrc(url: String): Boolean =
         runCatching { Uri.parse(url).host?.lowercase() in setOf(VIDSRC_HOST, "www.$VIDSRC_HOST") }.getOrDefault(false)
 
+    /** True only for CineSu's direct HLS manifest URLs, not arbitrary web pages. */
+    fun isDirectCineSuStream(url: String): Boolean = runCatching {
+        val uri = Uri.parse(url)
+        uri.scheme == "https" && uri.host?.lowercase() in setOf("cine.su", "www.cine.su") &&
+            uri.path.orEmpty().endsWith(".m3u8", ignoreCase = true)
+    }.getOrDefault(false)
+
     fun refererFor(pageUrl: String): String {
         val host = Uri.parse(pageUrl).host.orEmpty()
         return when {
@@ -124,6 +146,7 @@ object Server2 {
             host == VIDSRC_HOST || host == "www.$VIDSRC_HOST" -> "https://$VIDSRC_HOST/"
             host.startsWith("vidfast") -> "https://vidfast.vc/"
             host.endsWith(HOST3) -> "https://$HOST3/"
+            host == "cine.su" || host == "www.cine.su" -> "https://cine.su/"
             else -> "https://$HOST/"
         }
     }
