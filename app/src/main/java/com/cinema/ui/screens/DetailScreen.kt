@@ -87,6 +87,7 @@ import com.cinema.ui.components.GlassPanel
 import com.cinema.ui.components.GlassPersonCard
 import com.cinema.ui.components.GlassRatingBadge
 import com.cinema.ui.components.GlassSectionHeader
+import com.cinema.ui.components.GlassServerSelector
 import com.cinema.ui.components.GlassStepper
 import com.cinema.ui.components.MediaRail
 import com.cinema.ui.components.PosterCard
@@ -571,11 +572,14 @@ fun DetailScreen(
                         Text("منبع پخش", color = CinemaMuted, style = MaterialTheme.typography.labelLarge,
                             modifier = Modifier.padding(end = 4.dp))
                         val labels = Server2.servers.map { it.label } + "تورنت"
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            itemsIndexed(labels) { i, label ->
-                                GlassChip(label, source == i, { source = i; AppPrefs.setPlaySource(context, i) })
+                        GlassServerSelector(
+                            labels = labels,
+                            selectedIndex = source,
+                            onSelect = { index ->
+                                source = index
+                                AppPrefs.setPlaySource(context, index)
                             }
-                        }
+                        )
                     }
                     GlassButton(
                         text = when {
