@@ -1,0 +1,3 @@
+Required Notice: Copyright CinePro Foundation (https://github.com/cinepro-org)
+
+Adapted CineSu HLS manifest URL pattern for personal, noncommercial use. See CINEPRO-POLYFORM-NONCOMMERCIAL-1.0.0.txt.
