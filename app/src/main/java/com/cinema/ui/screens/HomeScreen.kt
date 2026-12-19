@@ -62,6 +62,7 @@ import com.cinema.data.model.MediaItem
 import com.cinema.ui.components.CinemaBackdrop
 import com.cinema.ui.components.GlassChip
 import com.cinema.ui.components.GlassIconButton
+import com.cinema.ui.components.ServerModeSwitch
 import com.cinema.ui.components.GlassPersonCard
 import com.cinema.ui.components.GlassPosterCard
 import com.cinema.ui.components.GlassPrimaryGradient
@@ -246,13 +247,13 @@ private fun HomeHeader(onSettingsClick: () -> Unit, onAccountClick: () -> Unit, 
                 maxLines = 1
             )
         }
-        GlassChip(
-            label = "Internal",
-            selected = false,
-            onClick = onInternalServerClick,
-            leadingIcon = Icons.Rounded.Cloud
+        ServerModeSwitch(
+            isGlobal = true,
+            onGlobalClick = {},
+            onInternalClick = onInternalServerClick,
+            modifier = Modifier.width(142.dp)
         )
-        Spacer(Modifier.width(4.dp))
+        Spacer(Modifier.width(6.dp))
         GlassIconButton(
             icon = Icons.Rounded.Person,
             contentDescription = "حساب کاربری",

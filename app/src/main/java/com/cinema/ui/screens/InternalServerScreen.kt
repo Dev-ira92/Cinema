@@ -38,6 +38,7 @@ import com.cinema.ui.components.GlassPosterCard
 import com.cinema.ui.components.GlassSearchBar
 import com.cinema.ui.components.GlassSegmentedControl
 import com.cinema.ui.components.MediaGrid
+import com.cinema.ui.components.ServerModeSwitch
 import com.cinema.ui.components.Text
 import com.cinema.ui.theme.CinemaMuted
 import com.cinema.ui.theme.CinemaText
@@ -79,9 +80,14 @@ fun InternalServerScreen(
                     Text("Internal Server", color = CinemaMuted, style = MaterialTheme.typography.labelMedium)
                 }
                 GlassIconButton(Icons.Rounded.FavoriteBorder, "کتابخانه داخلی", onLibraryClick)
-                Spacer(Modifier.width(6.dp))
-                GlassIconButton(Icons.Rounded.Public, "Global Server", onGlobalClick)
             }
+            ServerModeSwitch(
+                isGlobal = false,
+                onGlobalClick = onGlobalClick,
+                onInternalClick = {},
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)
+            )
+            Spacer(Modifier.height(10.dp))
             GlassSegmentedControl(
                 options = listOf("فیلم‌ها", "سریال‌ها"),
                 selectedIndex = if (state.isSeries) 1 else 0,
