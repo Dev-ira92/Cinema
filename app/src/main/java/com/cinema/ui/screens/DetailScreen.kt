@@ -277,7 +277,7 @@ fun DetailScreen(
     // Build the player URL — TV needs season+episode in path
     // Play source chosen by the user: an index of Server2.servers, or servers.size = torrent.
     val torrentSource = Server2.servers.size
-    var source by rememberSaveable { mutableStateOf(AppPrefs.playSource(context).coerceAtMost(torrentSource)) }
+    var source by rememberSaveable { mutableStateOf(AppPrefs.playSource(context).coerceIn(0, torrentSource)) }
     var sheetTab by remember { mutableStateOf(0) }
     val subLang = remember { AppPrefs.subtitleLang(context) }
 
@@ -564,13 +564,24 @@ fun DetailScreen(
 
                 // Source picker + watch button
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text("منبع پخش", color = CinemaMuted, style = MaterialTheme.typography.labelLarge,
-                            modifier = Modifier.padding(end = 4.dp))
+                    GlassPanel(contentPadding = androidx.compose.foundation.layout.PaddingValues(12.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                Text("انتخاب سرور پخش", color = CinemaText, style = MaterialTheme.typography.titleSmall)
+                                Text("برای تغییر منبع، گزینه دلخواه را انتخاب کن", color = CinemaMuted,
+                                    style = MaterialTheme.typography.labelSmall)
+                            }
+                            Text(
+                                text = if (source == torrentSource) "تورنت" else Server2.servers.getOrNull(source)?.label.orEmpty(),
+                                color = CinemaGold,
+                                style = MaterialTheme.typography.labelMedium
+                            )
+                        }
+                        Spacer(Modifier.height(12.dp))
                         val labels = Server2.servers.map { it.label } + "تورنت"
                         GlassServerSelector(
                             labels = labels,
@@ -578,7 +589,8 @@ fun DetailScreen(
                             onSelect = { index ->
                                 source = index
                                 AppPrefs.setPlaySource(context, index)
-                            }
+                            },
+                            modifier = Modifier.fillMaxWidth()
                         )
                     }
                     GlassButton(
