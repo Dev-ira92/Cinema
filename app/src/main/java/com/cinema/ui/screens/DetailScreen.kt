@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.layout.weight
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -35,6 +34,8 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Translate
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
 import com.cinema.ui.components.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
@@ -168,6 +169,10 @@ fun DetailScreen(
     var subtitleSearchLoading by remember { mutableStateOf(false) }
     var subtitleResults by remember { mutableStateOf<List<com.cinema.data.api.SubtitleFile>>(emptyList()) }
     var subtitleError by remember { mutableStateOf("") }
+    var coreLoading by remember { mutableStateOf(false) }
+    var coreError by remember { mutableStateOf("") }
+    var coreSources by remember { mutableStateOf<List<com.cinema.data.api.CineProResolvedSource>>(emptyList()) }
+    var showCoreSources by remember { mutableStateOf(false) }
 
     val details = state.details
 
@@ -286,8 +291,12 @@ fun DetailScreen(
     }
 
     // Build the player URL — TV needs season+episode in path
-    // Play source chosen by the user: an index of Server2.servers, or servers.size = torrent.
-    val torrentSource = Server2.servers.size
+    // Play source: five legacy embeds, two optional backends, direct CineSu, then Torrent.
+    val coreSource = Server2.servers.size
+    val vidSrcScraperSource = coreSource + 1
+    val cineSuSource = vidSrcScraperSource + 1
+    val vidApiSource = cineSuSource + 1
+    val torrentSource = vidApiSource + 1
     var source by rememberSaveable { mutableStateOf(AppPrefs.playSource(context).coerceIn(0, torrentSource)) }
     var sheetTab by remember { mutableStateOf(0) }
     val subLang = remember { AppPrefs.subtitleLang(context) }
@@ -296,10 +305,21 @@ fun DetailScreen(
         if (item.isTv) Server2.tvUrlFor(index, item.tmdbId, selectedSeason, selectedEpisode, subLang, imdbId)
         else Server2.movieUrlFor(index, item.tmdbId, subLang, imdbId)
     // The Download sheet uses Cinezo, the legacy provider whose video link can be extracted.
-    val chosenServerUrl = if (source < torrentSource) urlFor(source) else null
+    val chosenServerUrl = when {
+        source == coreSource -> "cinepro-core"
+        source == vidSrcScraperSource -> "vidsrc-scraper"
+        source == vidApiSource -> "vidapi-native"
+        source == cineSuSource -> if (item.isTv) {
+            com.cinema.data.api.CineSuClient.tvUrl(MediaIds.tmdbOrNull(item.tmdbId), selectedSeason, selectedEpisode)
+        } else {
+            com.cinema.data.api.CineSuClient.movieUrl(MediaIds.tmdbOrNull(item.tmdbId))
+        }
+        source < coreSource -> urlFor(source)
+        else -> null
+    }
     // Torrent downloads keep using the extractable Cinezo source when needed.
     val watchUrl = remember(item.tmdbId, item.isTv, selectedSeason, selectedEpisode, subLang, source) {
-        urlFor(if (source < torrentSource) source else Server2.extractableIndex)
+        urlFor(if (source < coreSource) source else Server2.extractableIndex)
     }
 
     val directors = remember(details) {
@@ -458,8 +478,23 @@ fun DetailScreen(
                 verticalArrangement = Arrangement.spacedBy(20.dp)
             ) {
                 val chosenUrl = if (source == torrentSource) "torrent" else chosenServerUrl
-                val ready     = chosenUrl != null && !notAired
-                val preparing = false
+                val ready = chosenUrl != null && !notAired && when (source) {
+                    vidApiSource -> MediaIds.tmdbOrNull(item.tmdbId) != null
+                    coreSource -> com.cinema.data.api.CineProCoreClient.isConfigured(context)
+                    vidSrcScraperSource -> com.cinema.data.api.VidSrcScraperClient.isConfigured(context)
+                    else -> true
+                }
+                val preparing = coreLoading
+
+                if (source == coreSource && !com.cinema.data.api.CineProCoreClient.isConfigured(context)) {
+                    Text("برای فعال‌کردن این منبع، آدرس CinePro Core را در تنظیمات ← پخش وارد کن.", color = CinemaHint, style = MaterialTheme.typography.bodySmall)
+                }
+                if (source == vidSrcScraperSource && !com.cinema.data.api.VidSrcScraperClient.isConfigured(context)) {
+                    Text("برای فعال‌کردن این منبع، آدرس VidSrc Scraper را در تنظیمات ← پخش وارد کن.", color = CinemaHint, style = MaterialTheme.typography.bodySmall)
+                }
+                if ((source == coreSource || source == vidSrcScraperSource || source == vidApiSource) && coreError.isNotBlank()) {
+                    Text(coreError, color = CinemaRed, style = MaterialTheme.typography.bodySmall)
+                }
 
                 // Follow a TV show and surface newly aired episodes.
                 if (item.isTv && details != null) {
@@ -587,13 +622,20 @@ fun DetailScreen(
                                     style = MaterialTheme.typography.labelSmall)
                             }
                             Text(
-                                text = if (source == torrentSource) "تورنت" else Server2.servers.getOrNull(source)?.label.orEmpty(),
+                                text = when (source) {
+                                    torrentSource -> "تورنت"
+                                    vidApiSource -> "VidApi · مستقیم"
+                                    cineSuSource -> "CineSu · مستقیم"
+                                    coreSource -> "CinePro Core"
+                                    vidSrcScraperSource -> "VidSrc Scraper"
+                                    else -> Server2.servers.getOrNull(source)?.label.orEmpty()
+                                },
                                 color = CinemaGold,
                                 style = MaterialTheme.typography.labelMedium
                             )
                         }
                         Spacer(Modifier.height(12.dp))
-                        val labels = Server2.servers.map { it.label } + "تورنت"
+                        val labels = Server2.servers.map { it.label } + "CinePro Core" + "VidSrc Scraper" + "CineSu · APK" + "VidApi · APK" + "تورنت"
                         GlassServerSelector(
                             labels = labels,
                             selectedIndex = source,
@@ -606,7 +648,7 @@ fun DetailScreen(
                     }
                     GlassButton(
                         text = when {
-                            preparing -> "در حال آماده‌سازی…"
+                            preparing -> "در حال دریافت منابع…"
                             notAired  -> "هنوز پخش نشده"
                             !ready    -> "در دسترس نیست"
                             source == torrentSource -> "پخش از تورنت"
@@ -617,6 +659,19 @@ fun DetailScreen(
                             if (source == torrentSource) {
                                 sheetTab = 1
                                 showDownload = true
+                            } else if (source == coreSource || source == vidSrcScraperSource || source == vidApiSource) {
+                                if (!coreLoading) scope.launch {
+                                    coreLoading = true; coreError = ""; coreSources = emptyList()
+                                    val tmdb = MediaIds.tmdbOrNull(item.tmdbId).orEmpty()
+                                    val result = when (source) {
+                                        coreSource -> com.cinema.data.api.CineProCoreClient.resolve(context, tmdb, item.isTv, selectedSeason, selectedEpisode)
+                                        vidSrcScraperSource -> com.cinema.data.api.VidSrcScraperClient.resolve(context, tmdb, item.isTv, selectedSeason, selectedEpisode)
+                                        else -> com.cinema.data.api.VidApiPlaybackClient.resolve(tmdb, item.isTv, selectedSeason, selectedEpisode)
+                                    }
+                                    result.onSuccess { coreSources = it; showCoreSources = true }
+                                        .onFailure { coreError = it.message ?: "دریافت منابع ناموفق بود." }
+                                    coreLoading = false
+                                }
                             } else {
                                 chosenUrl?.let { url ->
                                     val epTitle = if (item.isTv)
@@ -631,7 +686,7 @@ fun DetailScreen(
                         loading = preparing,
                         modifier = Modifier.fillMaxWidth()
                     )
-                    if (source == 0 && watchUrl == null) {
+                    if (source != torrentSource && chosenUrl == null) {
                         Text(
                             "پلیر این عنوان پیدا نشد.",
                             color = CinemaHint,
@@ -898,6 +953,33 @@ fun DetailScreen(
         }
     }
 
+    if (showCoreSources) {
+        GlassBottomSheet(onDismiss = { showCoreSources = false }, title = "منابع ${when (source) { vidSrcScraperSource -> "VidSrc Scraper"; vidApiSource -> "VidApi"; else -> "CinePro Core" }} · ${coreSources.size}") {
+            coreSources.forEach { resolved ->
+                GlassPanel(onClick = {
+                    showCoreSources = false
+                    if (source == vidApiSource) {
+                        com.cinema.data.api.PlaybackRequestHeaders.register(resolved.url, mapOf(
+                            "Referer" to com.cinema.data.api.VidApiPlaybackClient.REFERER,
+                            "Origin" to com.cinema.data.api.VidApiPlaybackClient.ORIGIN,
+                            "User-Agent" to "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/124.0 Mobile Safari/537.36"
+                        ))
+                    }
+                    if (source == vidSrcScraperSource) {
+                        runCatching { java.net.URI(resolved.url).host }.getOrNull()?.let {
+                            AppPrefs.rememberBackendStreamHost(context, it)
+                        }
+                    }
+                    val epTitle = if (item.isTv) "${item.title} S${selectedSeason}E${selectedEpisode}" else item.title
+                    onPlay(resolved.url, epTitle, item.tmdbId.orEmpty(), item.isTv, selectedSeason, selectedEpisode)
+                }) {
+                    Text(resolved.provider, color = CinemaText, style = MaterialTheme.typography.titleSmall)
+                    Text("${resolved.quality} · ${resolved.type.uppercase()}", color = CinemaMuted, style = MaterialTheme.typography.labelSmall)
+                }
+            }
+        }
+    }
+
     if (showDownload) {
         DownloadSheet(
             title = item.title,
@@ -906,7 +988,7 @@ fun DetailScreen(
             imdbId = imdbId,
             lookupDone = lookupDone,
             serverUrls = Server2.servers.indices.map { urlFor(it) },
-            initialServer = if (source < torrentSource) source else Server2.extractableIndex,
+            initialServer = if (source < coreSource) source else Server2.extractableIndex,
             playTitle = if (item.isTv) "${item.title} S${selectedSeason}E${selectedEpisode}" else item.title,
             onPlay = { url, title ->
                 onPlay(

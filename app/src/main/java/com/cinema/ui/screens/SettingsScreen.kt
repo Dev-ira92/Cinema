@@ -813,6 +813,90 @@ private fun PlaybackPage() {
         )
     }
 
+    var cineProUrl by rememberSaveable { mutableStateOf(AppPrefs.cineProBaseUrl(context)) }
+    var cineProTesting by remember { mutableStateOf(false) }
+    var cineProStatus by remember { mutableStateOf("") }
+    val cineProScope = androidx.compose.runtime.rememberCoroutineScope()
+    GlassSettingsGroup("اتصال CinePro Core") {
+        Text(
+            "برای استفاده از منابع چندگانه، آدرس سرور شخصی CinePro Core را وارد کن. این برنامه به‌تنهایی Backend را میزبانی نمی‌کند؛ سرور باید روی رایانه یا شبکه خانگی در حال اجرا باشد.",
+            color = CinemaHint, style = MaterialTheme.typography.bodySmall,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
+        )
+        OutlinedTextField(
+            value = cineProUrl, onValueChange = { cineProUrl = it },
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+            label = { Text("مثلاً http://192.168.1.10:3000") }, singleLine = true
+        )
+        if (cineProStatus.isNotBlank()) {
+            Text(cineProStatus, color = CinemaHint, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 16.dp))
+        }
+        Row(Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(onClick = {
+                if (com.cinema.data.api.CineProCoreClient.validBase(cineProUrl)) {
+                    AppPrefs.setCineProBaseUrl(context, cineProUrl)
+                    Toast.makeText(context, "آدرس CinePro Core ذخیره شد", Toast.LENGTH_SHORT).show()
+                } else Toast.makeText(context, "آدرس HTTP یا HTTPS معتبر وارد کن", Toast.LENGTH_SHORT).show()
+            }, modifier = Modifier.weight(1f)) { Text("ذخیره") }
+            OutlinedButton(onClick = {
+                if (com.cinema.data.api.CineProCoreClient.validBase(cineProUrl)) {
+                    AppPrefs.setCineProBaseUrl(context, cineProUrl)
+                    cineProTesting = true; cineProStatus = "در حال بررسی اتصال…"
+                    cineProScope.launch {
+                        val result = com.cinema.data.api.CineProCoreClient.health(context)
+                        cineProStatus = result.fold({ "متصل: $it" }, { "اتصال ناموفق: ${it.message ?: "خطای نامشخص"}" })
+                        cineProTesting = false
+                    }
+                } else Toast.makeText(context, "ابتدا آدرس معتبر وارد کن", Toast.LENGTH_SHORT).show()
+            }, enabled = !cineProTesting, modifier = Modifier.weight(1f)) { Text(if (cineProTesting) "در حال بررسی…" else "تست اتصال") }
+            OutlinedButton(onClick = {
+                cineProUrl = ""; AppPrefs.setCineProBaseUrl(context, ""); cineProStatus = ""
+                Toast.makeText(context, "آدرس CinePro Core پاک شد", Toast.LENGTH_SHORT).show()
+            }, modifier = Modifier.weight(1f)) { Text("پاک‌کردن") }
+        }
+    }
+
+    var vidSrcScraperUrl by rememberSaveable { mutableStateOf(AppPrefs.vidSrcScraperBaseUrl(context)) }
+    var vidSrcTesting by remember { mutableStateOf(false) }
+    var vidSrcStatus by remember { mutableStateOf("") }
+    val vidSrcScope = androidx.compose.runtime.rememberCoroutineScope()
+    GlassSettingsGroup("اتصال VidSrc Scraper") {
+        Text(
+            "این سرویس جدا از اپ اجرا می‌شود و به Node.js، Playwright و Chromium نیاز دارد. آدرس API را پس از اجرای سرویس وارد کن.",
+            color = CinemaHint, style = MaterialTheme.typography.bodySmall,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
+        )
+        OutlinedTextField(
+            value = vidSrcScraperUrl, onValueChange = { vidSrcScraperUrl = it },
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+            label = { Text("مثلاً http://192.168.1.10:4000") }, singleLine = true
+        )
+        if (vidSrcStatus.isNotBlank()) Text(vidSrcStatus, color = CinemaHint, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 16.dp))
+        Row(Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(onClick = {
+                if (com.cinema.data.api.VidSrcScraperClient.validBase(vidSrcScraperUrl)) {
+                    AppPrefs.setVidSrcScraperBaseUrl(context, vidSrcScraperUrl)
+                    Toast.makeText(context, "آدرس VidSrc Scraper ذخیره شد", Toast.LENGTH_SHORT).show()
+                } else Toast.makeText(context, "آدرس HTTP یا HTTPS معتبر وارد کن", Toast.LENGTH_SHORT).show()
+            }, modifier = Modifier.weight(1f)) { Text("ذخیره") }
+            OutlinedButton(onClick = {
+                if (com.cinema.data.api.VidSrcScraperClient.validBase(vidSrcScraperUrl)) {
+                    AppPrefs.setVidSrcScraperBaseUrl(context, vidSrcScraperUrl)
+                    vidSrcTesting = true; vidSrcStatus = "در حال بررسی اتصال…"
+                    vidSrcScope.launch {
+                        val result = com.cinema.data.api.VidSrcScraperClient.health(context)
+                        vidSrcStatus = result.fold({ "متصل: $it" }, { "اتصال ناموفق: ${it.message ?: "خطای نامشخص"}" })
+                        vidSrcTesting = false
+                    }
+                } else Toast.makeText(context, "ابتدا آدرس معتبر وارد کن", Toast.LENGTH_SHORT).show()
+            }, enabled = !vidSrcTesting, modifier = Modifier.weight(1f)) { Text(if (vidSrcTesting) "در حال بررسی…" else "تست اتصال") }
+            OutlinedButton(onClick = {
+                vidSrcScraperUrl = ""; AppPrefs.setVidSrcScraperBaseUrl(context, ""); vidSrcStatus = ""
+                Toast.makeText(context, "آدرس VidSrc Scraper پاک شد", Toast.LENGTH_SHORT).show()
+            }, modifier = Modifier.weight(1f)) { Text("پاک‌کردن") }
+        }
+    }
+
     GlassSettingsGroup("کنترل حرکتی") {
         GlassSettingsRow(
             icon = Icons.Rounded.TouchApp, title = "دو ضربه برای جلو و عقب", subtitle = "دو ضربه روی طرف چپ یا راست تصویر",

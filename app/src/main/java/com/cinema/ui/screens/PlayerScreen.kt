@@ -376,16 +376,18 @@ private fun PlayerContent(
     val activity  = remember(context) { context.findActivity() }
     val safeUrl   = remember(url, allowExternalUrl) {
         url.takeIf { candidate ->
-            if (!allowExternalUrl) Server2.isAllowedUrl(candidate)
+            if (!allowExternalUrl) (com.cinema.data.api.PlaybackRequestHeaders.isRegistered(candidate) || Server2.isAllowedUrl(candidate, context))
             else runCatching {
                 val parsed = Uri.parse(candidate)
                 parsed.scheme in setOf("https", "http") && !parsed.host.isNullOrBlank()
             }.getOrDefault(false)
         }
     }
-    val direct    = remember(url) {
+    val direct    = remember(url, context) {
         url.startsWith("content://") ||
-            url.startsWith("file://") || url.startsWith("http://127.0.0.1")
+            url.startsWith("file://") || url.startsWith("http://127.0.0.1") ||
+            Server2.isConfiguredBackendUrl(url, context) ||
+            Server2.isDirectCineSuStream(url) || com.cinema.data.api.PlaybackRequestHeaders.isRegistered(url)
     }
     val interactive = remember(url) { Server2.isInteractive(url) }
     val scope     = rememberCoroutineScope()
@@ -554,15 +556,15 @@ private fun PlayerContent(
             if (!direct && subs.isEmpty()) delay(1500)
 
             // The tokenised streams of server 2 expect the embed page as referer.
-            val referer = Server2.refererFor(url)
+            val requestHeaders = com.cinema.data.api.PlaybackRequestHeaders.headersFor(url)
+            val referer = requestHeaders?.get("Referer") ?: Server2.refererFor(url)
             val dataSourceFactory = OkHttpDataSource.Factory(
                 OkHttpClient.Builder().addInterceptor { chain ->
                     chain.proceed(
                         chain.request().newBuilder()
                             .header("Referer", referer)
-                            .header("Origin",  referer.trimEnd('/'))
-                            .header("User-Agent",
-                                "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/124.0 Safari/537.36")
+                            .header("Origin", requestHeaders?.get("Origin") ?: referer.trimEnd('/'))
+                            .header("User-Agent", requestHeaders?.get("User-Agent") ?: "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/124.0 Safari/537.36")
                             .build()
                     )
                 }.build()
@@ -1430,9 +1432,9 @@ private fun PlayerContent(
                                                         }
                                                     )
                                                 }
-                                                GlassIconButton(Icons.Rounded.DeleteOutline, "حذف زیرنویس ذخیره‌شده") {
+                                                GlassIconButton(Icons.Rounded.DeleteOutline, "حذف زیرنویس ذخیره‌شده", onClick = {
                                                     pendingSubtitleDelete = item
-                                                }
+                                                })
                                             }
                                         }
                                         if (visibleSavedSubtitles.isEmpty()) {
@@ -2107,8 +2109,8 @@ private fun CompatWebPlayer(
                             val u = req.url
                             if (u.scheme != "http" && u.scheme != "https") return true   // intent:, market: …
                             // Server 2 hops across several hosts: only block unknown hosts on the normal path.
-                            if (interactive) return !Server2.isAllowedUrl(u.toString())
-                            return !(Server2.isAllowedUrl(u.toString()) || (allowExternalUrl && u.scheme in setOf("https", "http") && !u.host.isNullOrBlank()))
+                            if (interactive) return !Server2.isAllowedUrl(u.toString(), context)
+                            return !(Server2.isAllowedUrl(u.toString(), context) || (allowExternalUrl && u.scheme in setOf("https", "http") && !u.host.isNullOrBlank()))
                         }
 
                         // Passive look at the page's requests (no script injection, so the captcha is untouched).
