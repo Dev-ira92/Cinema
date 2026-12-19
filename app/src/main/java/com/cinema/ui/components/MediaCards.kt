@@ -124,6 +124,19 @@ fun GlassPosterCard(
                     modifier = Modifier.fillMaxSize()
                 )
             }
+            // A restrained bottom fade keeps the artwork cinematic and badges legible
+            // without covering the poster or changing its crop/interaction behavior.
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .height(52.dp)
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.48f))
+                        )
+                    )
+            )
             if (rating.isNotBlank() && UiPrefs.showRatings) {
                 GlassRatingBadge(rating, Modifier.align(Alignment.TopEnd).padding(6.dp))
             }
