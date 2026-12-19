@@ -15,12 +15,12 @@ object CinemaSpacing {
 
 /** Corner radii: one family of shapes for the whole app. */
 object CinemaShapes {
-    val small  = RoundedCornerShape(12.dp)
-    val medium = RoundedCornerShape(16.dp)
-    val large  = RoundedCornerShape(22.dp)
-    val xlarge = RoundedCornerShape(28.dp)
+    val small  = RoundedCornerShape(8.dp)
+    val medium = RoundedCornerShape(12.dp)
+    val large  = RoundedCornerShape(14.dp)
+    val xlarge = RoundedCornerShape(20.dp)
     val pill   = RoundedCornerShape(50)
-    val sheetTop = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+    val sheetTop = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)
 }
 
 object CinemaDimens {

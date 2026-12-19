@@ -33,7 +33,7 @@ private fun schemeFor(p: Palette) =
         error = p.red, outline = p.border, scrim = Color(0xB3000000)
     )
 
-private val base = Typography()
+private val base = Typography(defaultFontFamily = CinemaFontFamily)
 
 /**
  * Type scale. No letterSpacing on body/label styles on purpose: letter spacing breaks
@@ -61,11 +61,11 @@ private val CinemaTypography = Typography(
 )
 
 private val CinemaMaterialShapes = Shapes(
-    extraSmall = RoundedCornerShape(8.dp),
-    small      = RoundedCornerShape(12.dp),
-    medium     = RoundedCornerShape(16.dp),
-    large      = RoundedCornerShape(22.dp),
-    extraLarge = RoundedCornerShape(28.dp)
+    extraSmall = RoundedCornerShape(4.dp),
+    small      = RoundedCornerShape(8.dp),
+    medium     = RoundedCornerShape(12.dp),
+    large      = RoundedCornerShape(14.dp),
+    extraLarge = RoundedCornerShape(20.dp)
 )
 
 /** Persian/Arabic UI is RTL, other app languages LTR (the player forces LTR locally). */
