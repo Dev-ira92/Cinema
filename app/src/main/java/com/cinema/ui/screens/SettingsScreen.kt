@@ -65,12 +65,14 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import coil.imageLoader
+import kotlinx.coroutines.launch
 import com.cinema.BuildConfig
 import com.cinema.data.AppPrefs
 import com.cinema.ui.components.pressable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.ChevronRight
 import com.cinema.ui.theme.Palette
 import com.cinema.ui.theme.AppTheme
 import com.cinema.data.I18n
@@ -185,6 +187,13 @@ private fun HubPage(onOpen: (SettingsPage) -> Unit, onAccount: () -> Unit) {
     val speedLabel = AppPrefs.playbackSpeeds.firstOrNull { it.value == AppPrefs.playbackSpeed(context) }?.label.orEmpty()
     val sizeLabel = listOf("کوچک", "متوسط", "بزرگ")[UiPrefs.posterSize.coerceIn(0, 2)]
 
+    Text(
+        "تنظیمات برنامه و تجربه تماشای خود را از این بخش مدیریت کن.",
+        color = CinemaHint,
+        style = MaterialTheme.typography.bodySmall,
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp)
+    )
+
     // Brand card
     GlassPanel(level = GlassLevel.Elevated, shape = CinemaShapes.xlarge) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -225,8 +234,14 @@ private fun CategoryCard(icon: ImageVector, title: String, summary: String, onCl
             }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(title, color = CinemaText, style = MaterialTheme.typography.titleMedium)
-                Text(summary, color = CinemaHint, style = MaterialTheme.typography.bodySmall, maxLines = 1)
+                Text(summary, color = CinemaHint, style = MaterialTheme.typography.bodySmall, maxLines = 2)
             }
+            Icon(
+                imageVector = Icons.Rounded.ChevronRight,
+                contentDescription = "باز کردن $title",
+                tint = CinemaMuted,
+                modifier = Modifier.size(20.dp)
+            )
         }
     }
 }
@@ -323,6 +338,36 @@ private fun TrackersPage() {
     var prowlarrUrl by rememberSaveable { mutableStateOf(AppPrefs.prowlarrUrl(context)) }
     var prowlarrKey by remember { mutableStateOf(AppPrefs.prowlarrApiKey(context)) }
     var showProwlarrKey by rememberSaveable { mutableStateOf(false) }
+
+    // A local configuration summary only: it deliberately does not claim that a
+    // remote tracker is reachable until a real connection test is implemented.
+    val configuredTrackerCount = listOf(
+        trackerUrl.isNotBlank() && apiToken.isNotBlank(),
+        jackettUrl.isNotBlank() && jackettKey.isNotBlank(),
+        prowlarrUrl.isNotBlank() && prowlarrKey.isNotBlank()
+    ).count { it }
+    val enabledProviderCount = enabledProviders.size
+    GlassSettingsGroup("وضعیت منابع تورنت") {
+        Text(
+            "این خلاصه فقط کامل‌بودن اطلاعات ذخیره‌شده را نشان می‌دهد؛ اتصال واقعی سرورها هنوز آزمایش نشده است.",
+            color = CinemaHint,
+            style = MaterialTheme.typography.bodySmall,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
+        )
+        GlassSettingsRow(
+            icon = Icons.Rounded.Check,
+            title = "اتصال‌های شخصی تنظیم‌شده",
+            subtitle = "UNIT3D، Jackett و Prowlarr",
+            value = "$configuredTrackerCount از ۳"
+        )
+        GlassSettingsDivider()
+        GlassSettingsRow(
+            icon = Icons.Rounded.Tune,
+            title = "منابع فعال برای جست‌وجو",
+            subtitle = "منابع روشن در فهرست اولویت‌ها",
+            value = "$enabledProviderCount"
+        )
+    }
 
     GlassSettingsGroup("اتصال UNIT3D") {
         Text(
@@ -860,13 +905,38 @@ private fun StoragePage() {
     val context = LocalContext.current
     var confirmReset by remember { mutableStateOf(false) }
     var confirmDownloads by remember { mutableStateOf(false) }
+    var confirmSubtitleCleanup by remember { mutableStateOf(false) }
     var downloads by remember { mutableStateOf<List<com.cinema.data.DownloadedFile>?>(null) }
-    LaunchedEffect(confirmDownloads) {
+    var subtitleStats by remember { mutableStateOf<com.cinema.data.api.SubtitleRepository.StorageStats?>(null) }
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    suspend fun refreshSubtitleStats() {
+        subtitleStats = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            com.cinema.data.api.SubtitleRepository().storageStats(context)
+        }
+    }
+    LaunchedEffect(Unit) {
         downloads = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { DownloadsStorage.list(context) }
+        refreshSubtitleStats()
     }
     val dl = downloads
 
     GlassSettingsGroup("حافظه") {
+        GlassSettingsRow(
+            icon = Icons.Rounded.Subtitles, title = "فضای زیرنویس‌ها",
+            subtitle = subtitleStats?.let { "${it.fileCount} فایل · ${DownloadsStorage.formatSize(it.totalBytes)}" }
+                ?: "در حال بررسی فضای مصرفی…",
+            value = subtitleStats?.let { if (it.orphanCount > 0) "${it.orphanCount} بلااستفاده" else "مرتب" }.orEmpty()
+        )
+        GlassSettingsDivider()
+        GlassSettingsRow(
+            icon = Icons.Rounded.Delete, title = "پاک‌سازی فایل‌های بلااستفاده زیرنویس",
+            subtitle = subtitleStats?.let {
+                if (it.orphanCount == 0) "فایل اضافه‌ای پیدا نشد"
+                else "${it.orphanCount} فایل · ${DownloadsStorage.formatSize(it.orphanBytes)} قابل پاک‌سازی"
+            } ?: "فقط فایل‌هایی حذف می‌شوند که در کتابخانه ثبت نشده‌اند",
+            onClick = { if ((subtitleStats?.orphanCount ?: 0) > 0) confirmSubtitleCleanup = true }
+        )
+        GlassSettingsDivider()
         GlassSettingsRow(
             icon = Icons.Rounded.Delete, title = "پاک کردن فیلم‌های دانلودشده",
             subtitle = if (dl == null) "در حال بررسی…"
@@ -890,6 +960,31 @@ private fun StoragePage() {
             subtitle = "همه‌ی تنظیمات به حالت پیش‌فرض برمی‌گردد",
             onClick = { confirmReset = true }
         )
+    }
+
+
+    if (confirmSubtitleCleanup) {
+        GlassDialog(
+            onDismiss = { confirmSubtitleCleanup = false },
+            title = "پاک‌سازی زیرنویس‌های بلااستفاده",
+            dismissLabel = "انصراف",
+            confirmLabel = "پاک‌سازی امن",
+            onConfirm = {
+                confirmSubtitleCleanup = false
+                scope.launch {
+                    val removed = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        com.cinema.data.api.SubtitleRepository().cleanupOrphanedFiles(context)
+                    }
+                    refreshSubtitleStats()
+                    Toast.makeText(context, "$removed فایل اضافی پاک شد", Toast.LENGTH_SHORT).show()
+                }
+            }
+        ) {
+            Text(
+                "فقط فایل‌های داخل پوشه‌ی زیرنویس Cinema که در هیچ کتابخانه‌ای ثبت نشده‌اند حذف می‌شوند. زیرنویس‌های ذخیره‌شده و قابل استفاده دست‌نخورده می‌مانند.",
+                color = CinemaMuted, style = MaterialTheme.typography.bodyMedium
+            )
+        }
     }
 
     if (confirmDownloads) {

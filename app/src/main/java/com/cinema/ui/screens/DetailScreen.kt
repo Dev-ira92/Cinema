@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.weight
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -207,6 +208,16 @@ fun DetailScreen(
     // Season / episode state for TV shows
     var selectedSeason  by rememberSaveable { mutableStateOf(1) }
     var selectedEpisode by rememberSaveable { mutableStateOf(1) }
+    val subtitleVideoId = remember(item, selectedSeason, selectedEpisode) {
+        MediaIds.tmdbOrNull(item.tmdbId)?.toIntOrNull()?.let { id ->
+            com.cinema.data.api.VideoId.Tmdb(
+                id, if (item.isTv) "tv" else "movie",
+                selectedSeason.takeIf { item.isTv }, selectedEpisode.takeIf { item.isTv }
+            )
+        } ?: com.cinema.data.api.VideoId.ReleaseName(
+            if (item.isTv) "${item.title} S${selectedSeason}E${selectedEpisode}" else item.title
+        )
+    }
 
     // Load episode list whenever the season changes (TV only)
     LaunchedEffect(item.isTv, selectedSeason, state.details) {
@@ -631,22 +642,35 @@ fun DetailScreen(
                     }
                 }
 
-                GlassButton(
-                    text = "لینک دانلود",
-                    icon = Icons.Rounded.Download,
-                    style = GlassButtonStyle.Glass,
-                    height = 50.dp,
-                    onClick = { sheetTab = 0; showDownload = true },
-                    modifier = Modifier.fillMaxWidth()
-                )
-                GlassButton(
-                    text = "زیرنویس",
-                    icon = Icons.Rounded.Download,
-                    style = GlassButtonStyle.Glass,
-                    height = 50.dp,
-                    onClick = { showSubtitle = true },
-                    modifier = Modifier.fillMaxWidth()
-                )
+                // Keep the two secondary actions together to reduce vertical scrolling.
+                // Weighted buttons remain equal-width on narrow phones and tablets.
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    GlassButton(
+                        text = "دانلود",
+                        icon = Icons.Rounded.Download,
+                        style = GlassButtonStyle.Glass,
+                        height = 48.dp,
+                        onClick = { sheetTab = 0; showDownload = true },
+                        modifier = Modifier.weight(1f)
+                    )
+                    GlassButton(
+                        text = "زیرنویس",
+                        icon = Icons.Rounded.Translate,
+                        style = GlassButtonStyle.Glass,
+                        height = 48.dp,
+                        onClick = {
+                            val repository = com.cinema.data.api.SubtitleRepository(appContext = context.applicationContext)
+                            subtitleResults = repository.saved(context, subtitleVideoId)
+                            subtitleError = ""
+                            showSubtitle = true
+                        },
+                        modifier = Modifier.weight(1f)
+                    )
+                }
                 trailer?.let { video ->
                     GlassButton(
                         text = "تماشای تریلر${video.name?.takeIf { it.isNotBlank() }?.let { " · $it" } ?: ""}",
@@ -842,15 +866,16 @@ fun DetailScreen(
                     subtitleResults = emptyList()
                     scope.launch {
                         try {
-                            val videoId = MediaIds.tmdbOrNull(item.tmdbId)?.toIntOrNull()?.let { id ->
-                                com.cinema.data.api.VideoId.Tmdb(
-                                    id, if (item.isTv) "tv" else "movie",
-                                    selectedSeason.takeIf { item.isTv }, selectedEpisode.takeIf { item.isTv }
-                                )
-                            } ?: com.cinema.data.api.VideoId.ReleaseName(
-                                if (item.isTv) "${item.title} S${selectedSeason}E${selectedEpisode}" else item.title
+                            val repository = com.cinema.data.api.SubtitleRepository(appContext = context.applicationContext)
+                            val releaseHint = if (item.isTv) {
+                                "${item.title} S${selectedSeason.toString().padStart(2, '0')}E${selectedEpisode.toString().padStart(2, '0')}"
+                            } else item.title
+                            repository.searchAndDownload(
+                                context, subtitleVideoId, subtitleTargetLanguage,
+                                releaseHint = releaseHint
                             )
-                            subtitleResults = com.cinema.data.api.SubtitleRepository(appContext = context.applicationContext).searchAndDownload(context, videoId, subtitleTargetLanguage)
+                            // Refresh from the persistent library so earlier downloads remain visible.
+                            subtitleResults = repository.saved(context, subtitleVideoId)
                             if (subtitleResults.isEmpty()) subtitleError = "زیرنویسی پیدا نشد یا اتصال اینترنت در دسترس نیست."
                         } catch (_: Exception) {
                             subtitleError = "جست‌وجوی زیرنویس انجام نشد. دوباره تلاش کن."
@@ -922,7 +947,19 @@ private fun PeopleSection(
 ) {
     if (people.isEmpty()) return
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        GlassSectionHeader(title)
+        GlassSectionHeader(
+            title = title,
+            trailing = {
+                Text(
+                    text = people.size.toString(),
+                    color = CinemaGold,
+                    style = MaterialTheme.typography.labelMedium,
+                    modifier = Modifier
+                        .glassSurface(CinemaShapes.pill, GlassLevel.Subtle)
+                        .padding(horizontal = 10.dp, vertical = 4.dp)
+                )
+            }
+        )
         // No item key: the same person can appear twice in a credit list.
         LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             items(people) { person ->

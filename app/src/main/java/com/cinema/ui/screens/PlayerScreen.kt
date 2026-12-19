@@ -93,6 +93,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.FastForward
 import androidx.compose.material.icons.rounded.FastRewind
 import androidx.compose.material.icons.rounded.Fullscreen
@@ -250,6 +251,26 @@ private fun langKey(code: String?): String {
     return if (c.startsWith("per") || c.startsWith("fas")) "fa" else c.take(2)
 }
 
+/** Human-readable, stable labels for common ISO-639 subtitle language codes. */
+private fun subtitleLanguageLabel(code: String): String {
+    return when (code.trim().lowercase()) {
+        "fa", "fas", "per" -> "فارسی"
+        "en", "eng" -> "English"
+        "ar", "ara" -> "العربية"
+        "tr", "tur" -> "Türkçe"
+        "es", "spa" -> "Español"
+        "fr", "fra", "fre" -> "Français"
+        "de", "deu", "ger" -> "Deutsch"
+        "ru", "rus" -> "Русский"
+        "ja", "jpn" -> "日本語"
+        "ko", "kor" -> "한국어"
+        "zh", "zho", "chi" -> "中文"
+        "", "und" -> "زبان نامشخص"
+        else -> Locale(code.trim()).getDisplayLanguage(Locale.getDefault()).takeIf { it.isNotBlank() }
+            ?: code.uppercase()
+    }
+}
+
 /** Best-effort language guess from a subtitle file name ("Persian.vtt", "movie.en.srt"…). */
 private fun guessSubLang(name: String): String? {
     val n = name.lowercase()
@@ -401,6 +422,8 @@ private fun PlayerContent(
     var tsdbSubtitleResults by remember { mutableStateOf<List<com.cinema.data.api.SubtitleFile>>(emptyList()) }
     var tsdbSubtitleLoading by remember { mutableStateOf(false) }
     var tsdbSubtitleError by remember { mutableStateOf("") }
+    var pendingSubtitleDelete by remember { mutableStateOf<com.cinema.data.api.SubtitleFile?>(null) }
+    var savedSubtitleFilter by remember { mutableStateOf("all") }
     LaunchedEffect(tmdbId, isTv, season, episode) {
         val numericId = tmdbId.toIntOrNull() ?: 0
         if (numericId > 0) {
@@ -1294,18 +1317,30 @@ private fun PlayerContent(
                                                 tsdbSubtitleError = ""
                                                 try {
                                                     val numericTmdbId = tmdbId.toIntOrNull() ?: 0
-                                                    val results = if (numericTmdbId <= 0) emptyList() else kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                                                        com.cinema.data.api.SubtitleRepository(appContext = context.applicationContext).searchAndDownload(
+                                                    val subtitleVideoId = com.cinema.data.api.VideoId.Tmdb(
+                                                        numericTmdbId, if (isTv) "tv" else "movie",
+                                                        season.takeIf { isTv }, episode.takeIf { isTv }
+                                                    )
+                                                    val repository = com.cinema.data.api.SubtitleRepository(appContext = context.applicationContext)
+                                                    val downloaded = if (numericTmdbId <= 0) emptyList() else kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                                        repository.searchAndDownload(
                                                             context,
-                                                            com.cinema.data.api.VideoId.Tmdb(
-                                                                numericTmdbId, if (isTv) "tv" else "movie",
-                                                                season.takeIf { isTv }, episode.takeIf { isTv }
-                                                            ),
+                                                            subtitleVideoId,
                                                             preferredSubtitleLanguage.ifBlank { "fa" }
                                                         )
                                                     }
-                                                    tsdbSubtitleResults = results
-                                                    if (results.isEmpty()) tsdbSubtitleError = "زیرنویسی پیدا نشد؛ اتصال اینترنت یا شناسه فیلم را بررسی کن."
+                                                    // searchAndDownload returns only this search batch; refresh the persisted
+                                                    // index so older downloads remain visible after every new search.
+                                                    tsdbSubtitleResults = if (numericTmdbId > 0) {
+                                                        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                                            repository.saved(context, subtitleVideoId)
+                                                        }
+                                                    } else emptyList()
+                                                    if (downloaded.isEmpty()) {
+                                                        tsdbSubtitleError = if (tsdbSubtitleResults.isNotEmpty())
+                                                            "زیرنویس جدیدی پیدا نشد؛ دانلودهای قبلی همچنان در کتابخانه هستند."
+                                                        else "زیرنویسی پیدا نشد؛ اتصال اینترنت یا شناسه فیلم را بررسی کن."
+                                                    }
                                                 } catch (e: Exception) {
                                                     tsdbSubtitleError = "ارتباط با TSDB برقرار نشد. اتصال اینترنت را بررسی کن."
                                                 } finally {
@@ -1325,38 +1360,83 @@ private fun PlayerContent(
                                         color = CinemaPrimaryLight,
                                         style = MaterialTheme.typography.labelMedium
                                     )
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        listOf("all" to "همه", "fa" to "فارسی", "en" to "English", "other" to "سایر زبان‌ها").forEach { (code, label) ->
+                                            GlassChip(label, savedSubtitleFilter == code, { savedSubtitleFilter = code })
+                                        }
+                                    }
+                                    val visibleSavedSubtitles = tsdbSubtitleResults.filter { item ->
+                                        when (savedSubtitleFilter) {
+                                            "fa" -> item.language.equals("fa", true) || item.language.equals("fas", true) || item.language.equals("per", true)
+                                            "en" -> item.language.equals("en", true) || item.language.equals("eng", true)
+                                            "other" -> !item.language.equals("fa", true) && !item.language.equals("fas", true) && !item.language.equals("per", true) && !item.language.equals("en", true) && !item.language.equals("eng", true)
+                                            else -> true
+                                        }
+                                    }
+                                    // Keep the persisted newest-first order for ties, while surfacing
+                                    // the user's preferred language and ordinary subtitles first.
+                                    val sortedSavedSubtitles = visibleSavedSubtitles.sortedWith(
+                                        compareByDescending<com.cinema.data.api.SubtitleFile> {
+                                            langKey(it.language) == langKey(preferredSubtitleLanguage)
+                                        }.thenBy { it.hearingImpaired }
+                                            .thenByDescending { it.releaseName.isNotBlank() }
+                                    )
                                     Column(
                                         modifier = Modifier.heightIn(max = 125.dp).verticalScroll(rememberScrollState()),
                                         verticalArrangement = Arrangement.spacedBy(5.dp)
                                     ) {
-                                        tsdbSubtitleResults.forEach { item ->
-                                            GlassOptionRow(
-                                                label = "${if (item.language == "fa") "فارسی" else if (item.language == "en") "English" else item.language.uppercase()} · ${item.releaseName} · TSDB",
-                                                selected = false,
-                                                onClick = {
-                                                    val current = activeMediaItem
-                                                    if (current != null) {
-                                                        val config = ExoMediaItem.SubtitleConfiguration.Builder(Uri.parse(item.localUri))
-                                                            .setMimeType(MimeTypes.TEXT_VTT)
-                                                            .setLanguage(item.language.takeIf { it.isNotBlank() })
-                                                            .setLabel("دانلودشده · ${item.releaseName}")
-                                                            .setSelectionFlags(if (item.language == preferredSubtitleLanguage) C.SELECTION_FLAG_DEFAULT else 0)
-                                                            .build()
-                                                        val existing = current.localConfiguration?.subtitleConfigurations.orEmpty()
-                                                        val updated = current.buildUpon()
-                                                            .setSubtitleConfigurations((existing + config).distinctBy { it.uri.toString() }.take(24))
-                                                            .build()
-                                                        activeMediaItem = updated
-                                                        val pos = exoPlayer.currentPosition
-                                                        val play = exoPlayer.playWhenReady
-                                                        reloadForQuality()
-                                                        exoPlayer.seekTo(pos)
-                                                        exoPlayer.playWhenReady = play
-                                                        selectedSubtitleReportLabel = item.releaseName
-                                                        gestureHint = GestureHint("زیرنویس ذخیره‌شده اضافه شد", Icons.Rounded.Subtitles)
-                                                    }
+                                        sortedSavedSubtitles.forEach { item ->
+                                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                                Box(Modifier.weight(1f)) {
+                                                    GlassOptionRow(
+                                                        label = buildString {
+                                                            append(subtitleLanguageLabel(item.language))
+                                                            append(" · ")
+                                                            append(item.releaseName.ifBlank { "زیرنویس ذخیره‌شده" })
+                                                            if (item.hearingImpaired) append(" · ناشنوایان (HI)")
+                                                            append(" · TSDB")
+                                                        },
+                                                        selected = false,
+                                                        onClick = {
+                                                            val current = activeMediaItem
+                                                            if (current != null) {
+                                                                val config = ExoMediaItem.SubtitleConfiguration.Builder(Uri.parse(item.localUri))
+                                                                    .setMimeType(MimeTypes.TEXT_VTT)
+                                                                    .setLanguage(item.language.takeIf { it.isNotBlank() })
+                                                                    .setLabel(buildString {
+                                                                        append("دانلودشده · ")
+                                                                        append(subtitleLanguageLabel(item.language))
+                                                                        if (item.hearingImpaired) append(" · HI")
+                                                                        if (item.releaseName.isNotBlank()) append(" · ${item.releaseName}")
+                                                                    })
+                                                                    .setSelectionFlags(if (item.language == preferredSubtitleLanguage) C.SELECTION_FLAG_DEFAULT else 0)
+                                                                    .build()
+                                                                val existing = current.localConfiguration?.subtitleConfigurations.orEmpty()
+                                                                val updated = current.buildUpon()
+                                                                    .setSubtitleConfigurations((existing + config).distinctBy { it.uri.toString() }.take(24))
+                                                                    .build()
+                                                                activeMediaItem = updated
+                                                                val pos = exoPlayer.currentPosition
+                                                                val play = exoPlayer.playWhenReady
+                                                                reloadForQuality()
+                                                                exoPlayer.seekTo(pos)
+                                                                exoPlayer.playWhenReady = play
+                                                                selectedSubtitleReportLabel = item.releaseName
+                                                                gestureHint = GestureHint("زیرنویس ذخیره‌شده اضافه شد", Icons.Rounded.Subtitles)
+                                                            }
+                                                        }
+                                                    )
                                                 }
-                                            )
+                                                GlassIconButton(Icons.Rounded.DeleteOutline, "حذف زیرنویس ذخیره‌شده") {
+                                                    pendingSubtitleDelete = item
+                                                }
+                                            }
+                                        }
+                                        if (visibleSavedSubtitles.isEmpty()) {
+                                            Text("برای این زبان زیرنویس ذخیره‌شده‌ای وجود ندارد.", color = CinemaMuted, style = MaterialTheme.typography.bodySmall)
                                         }
                                     }
                                 }
@@ -1437,6 +1517,34 @@ private fun PlayerContent(
                     }
                 }
             }
+        }
+
+        pendingSubtitleDelete?.let { subtitle ->
+            AlertDialog(
+                onDismissRequest = { pendingSubtitleDelete = null },
+                title = { Text("حذف زیرنویس", color = CinemaText) },
+                text = { Text("فایل «${subtitle.releaseName}» از کتابخانه زیرنویس‌های ذخیره‌شده این فیلم حذف شود؟", color = CinemaMuted) },
+                confirmButton = {
+                    TextButton(onClick = {
+                        val numericId = tmdbId.toIntOrNull() ?: 0
+                        val videoId = com.cinema.data.api.VideoId.Tmdb(
+                            numericId, if (isTv) "tv" else "movie", season.takeIf { isTv }, episode.takeIf { isTv }
+                        )
+                        val removed = com.cinema.data.api.SubtitleRepository().removeSaved(context, videoId, subtitle)
+                        if (removed) {
+                            tsdbSubtitleResults = tsdbSubtitleResults.filterNot { it.localPath == subtitle.localPath }
+                            tsdbSubtitleError = "زیرنویس از کتابخانه حذف شد."
+                        } else {
+                            tsdbSubtitleError = "حذف فایل زیرنویس انجام نشد."
+                        }
+                        pendingSubtitleDelete = null
+                    }) { Text("حذف", color = CinemaPrimaryLight) }
+                },
+                dismissButton = {
+                    TextButton(onClick = { pendingSubtitleDelete = null }) { Text("انصراف", color = CinemaMuted) }
+                },
+                containerColor = Color(0xFF1B1B26)
+            )
         }
 
         if (showSubtitleReportDialog) {

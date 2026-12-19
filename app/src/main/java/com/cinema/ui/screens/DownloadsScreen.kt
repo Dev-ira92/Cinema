@@ -162,17 +162,44 @@ fun DownloadsScreen(onPlay: (uri: String, title: String) -> Unit) {
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             item {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text("دانلودها", color = CinemaText, style = MaterialTheme.typography.headlineSmall)
-                        if (!list.isNullOrEmpty()) {
-                            Text(
-                                "${list.size} فایل · ${DownloadsStorage.formatSize(list.sumOf { it.sizeBytes })}",
-                                color = CinemaHint, style = MaterialTheme.typography.bodySmall
-                            )
+                GlassPanel(level = GlassLevel.Normal) {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                Text("کتابخانه دانلودها", color = CinemaText, style = MaterialTheme.typography.headlineSmall)
+                                Text("مدیریت دانلودها و فایل‌های ذخیره‌شده", color = CinemaHint,
+                                    style = MaterialTheme.typography.bodySmall)
+                            }
+                            if (!list.isNullOrEmpty()) GlassChip("پاک کردن همه", false, { confirmAll = true })
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text("${list?.size ?: 0}", color = CinemaPrimaryLight,
+                                    style = MaterialTheme.typography.titleLarge)
+                                Text("فایل ذخیره‌شده", color = CinemaHint, style = MaterialTheme.typography.labelSmall)
+                            }
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(DownloadsStorage.formatSize(list?.sumOf { it.sizeBytes } ?: 0L),
+                                    color = CinemaPrimaryLight, style = MaterialTheme.typography.titleMedium,
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text("فضای اشغال‌شده", color = CinemaHint, style = MaterialTheme.typography.labelSmall)
+                            }
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                val runningCount = systemDownloads.size + queuedItems.size +
+                                    (if (progress != null && progress?.finished == false) 1 else 0) +
+                                    (if (torrentDownload.phase == TorrentDownloadManager.Phase.Downloading ||
+                                        torrentDownload.phase == TorrentDownloadManager.Phase.Paused ||
+                                        torrentDownload.phase == TorrentDownloadManager.Phase.Metadata) 1 else 0)
+                                Text("$runningCount", color = CinemaPrimaryLight,
+                                    style = MaterialTheme.typography.titleLarge)
+                                Text("در حال انجام / صف", color = CinemaHint, style = MaterialTheme.typography.labelSmall)
+                            }
                         }
                     }
-                    if (!list.isNullOrEmpty()) GlassChip("پاک کردن همه", false, { confirmAll = true })
                 }
             }
 
@@ -381,8 +408,8 @@ fun DownloadsScreen(onPlay: (uri: String, title: String) -> Unit) {
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Text("هنوز چیزی دانلود نکرده‌اید", color = CinemaMuted, style = MaterialTheme.typography.titleMedium)
-                        Text("از صفحه‌ی هر فیلم می‌توانید آن را دانلود کنید.", color = CinemaHint, style = MaterialTheme.typography.bodySmall)
+                        Text("کتابخانه شما خالی است", color = CinemaMuted, style = MaterialTheme.typography.titleMedium)
+                        Text("پس از دانلود فیلم یا سریال، فایل‌های شما اینجا نمایش داده می‌شوند.", color = CinemaHint, style = MaterialTheme.typography.bodySmall)
                     }
                 }
             }

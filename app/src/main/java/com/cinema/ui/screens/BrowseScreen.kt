@@ -2,6 +2,8 @@ package com.cinema.ui.screens
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxSize
@@ -25,11 +27,14 @@ import com.cinema.data.model.MediaItem
 import com.cinema.ui.components.CategoryTile
 import com.cinema.ui.components.CinemaBackdrop
 import com.cinema.ui.components.GlassIconButton
+import com.cinema.ui.components.GlassLevel
+import com.cinema.ui.components.GlassPanel
 import com.cinema.ui.components.GlassPosterCard
 import com.cinema.ui.components.MediaGrid
 import com.cinema.ui.components.PosterCard
 import com.cinema.ui.components.Text
 import com.cinema.ui.theme.CinemaText
+import com.cinema.ui.theme.CinemaHint
 import com.cinema.viewmodel.BrowseKind
 import com.cinema.viewmodel.BrowseViewModel
 import com.cinema.viewmodel.ExploreData
@@ -54,13 +59,44 @@ fun BrowseScreen(
 
     CinemaBackdrop(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize().systemBarsPadding().displayCutoutPadding()) {
-            Row(
-                modifier = Modifier.padding(start = 8.dp, end = 16.dp, top = 4.dp, bottom = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            GlassPanel(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 10.dp),
+                level = GlassLevel.Subtle,
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)
             ) {
-                GlassIconButton(Icons.AutoMirrored.Rounded.ArrowBack, "بازگشت", onBack)
-                Text(title, color = CinemaText, style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    GlassIconButton(Icons.AutoMirrored.Rounded.ArrowBack, "بازگشت", onBack)
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            title,
+                            color = CinemaText,
+                            style = MaterialTheme.typography.titleMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        val helperText = when {
+                            state.loading && state.items.isEmpty() -> "در حال دریافت فهرست…"
+                            state.items.isNotEmpty() -> "${state.items.size} عنوان در این فهرست"
+                            kind == BrowseKind.GENRES -> "ژانر موردنظرت را انتخاب کن"
+                            kind == BrowseKind.RATINGS -> "بر اساس امتیاز کاربران"
+                            kind == BrowseKind.COLLECTIONS -> "مجموعه‌های منتخب سینمایی"
+                            else -> "فهرست فیلم‌ها و سریال‌ها"
+                        }
+                        Text(
+                            helperText,
+                            color = CinemaHint,
+                            style = MaterialTheme.typography.labelSmall,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
             }
 
             when (kind) {

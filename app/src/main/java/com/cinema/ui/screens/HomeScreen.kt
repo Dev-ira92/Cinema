@@ -65,6 +65,8 @@ import com.cinema.ui.components.GlassChip
 import com.cinema.ui.components.GlassIconButton
 import com.cinema.ui.components.ServerModeSwitch
 import com.cinema.ui.components.GlassPersonCard
+import com.cinema.ui.components.GlassPanel
+import com.cinema.ui.components.GlassLevel
 import com.cinema.ui.components.GlassPosterCard
 import com.cinema.ui.components.GlassPrimaryGradient
 import com.cinema.ui.components.GlassSearchBar
@@ -390,7 +392,14 @@ private fun ResultsContent(
     onPersonClick : (id: Int, name: String) -> Unit
 ) {
     if (state.scope == SearchScope.People && state.query.trim().length >= 2) {
-        MediaGrid(
+        Column(Modifier.fillMaxSize()) {
+            SearchResultsSummary(
+                title = "جستجوی افراد",
+                count = state.people.size,
+                loading = state.searching,
+                detail = "بازیگران، کارگردانان و عوامل تولید"
+            )
+            MediaGrid(
             list       = state.people,
             itemKey    = { it.id },
             loading    = state.searching || state.loadingMore,
@@ -399,7 +408,7 @@ private fun ResultsContent(
             endReached = state.endReached,
             onLoadMore = vm::loadMore,
             onRetry    = vm::retry,
-            modifier   = Modifier.fillMaxSize()
+            modifier   = Modifier.weight(1f)
         ) { person ->
             GlassPersonCard(
                 name      = person.name,
@@ -409,10 +418,17 @@ private fun ResultsContent(
                 fillWidth = true
             )
         }
+        }
         return
     }
 
     Column(Modifier.fillMaxSize()) {
+        SearchResultsSummary(
+            title = if (state.focusPerson != null) "آثار مرتبط" else "نتایج جستجو",
+            count = state.results.size,
+            loading = state.searching,
+            detail = if (state.focusPerson != null) "فیلم‌ها و سریال‌های این شخص" else "عنوان‌های پیدا شده بر اساس جستجو و فیلترها"
+        )
         ActiveFilters(state.filters, vm::setFilters)
 
         run {
@@ -470,6 +486,39 @@ private fun ResultsContent(
                     }
                 }
             ) { item -> PosterCard(item, onMediaClick, showType = true) }
+        }
+    }
+}
+
+@Composable
+private fun SearchResultsSummary(
+    title: String,
+    count: Int,
+    loading: Boolean,
+    detail: String
+) {
+    GlassPanel(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 6.dp),
+        level = GlassLevel.Subtle,
+        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 9.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(title, color = CinemaText, style = MaterialTheme.typography.titleSmall)
+                Text(detail, color = CinemaHint, style = MaterialTheme.typography.labelSmall, maxLines = 1)
+            }
+            Text(
+                text = if (loading && count == 0) "در حال جستجو…" else "$count مورد",
+                color = CinemaPrimary,
+                style = MaterialTheme.typography.labelLarge,
+                maxLines = 1
+            )
         }
     }
 }
