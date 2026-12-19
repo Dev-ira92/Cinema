@@ -251,3 +251,37 @@
 - The atomic writer now uses a unique temporary file and replaces the destination with an atomic move when supported, falling back to a replacement move without deleting the previous valid file first.
 - `app/src/test/java/com/cinema/data/Api/SubtitleRepositoryTest.kt` — adds regression tests for preserving a valid cached subtitle after a failed replacement, temporary-file cleanup exclusion, and strict WebVTT header validation; clarifies that provider deduplication is by unique subtitle ID.
 - Final source review completed. Android Gradle build and device tests could not be run in this environment because neither a Gradle executable nor the Gradle wrapper script/JAR is present in the project.
+
+
+## Version 45 — CinePro Core OMSS connector
+- Added configurable private CinePro Core base URL in Playback settings.
+- Added OMSS movie and TV episode source resolution and provider/quality picker.
+- Added configured-host allowlisting for the returned backend proxy URLs.
+- Preserved the five existing embed servers and torrent option; CinePro Core is an additional option.
+- The VidSrc Playwright runtime is not bundled into the Android app; Cinema connects to its separately hosted HTTP API.
+
+- Added optional VidSrc Playwright service connector (`/extract`) with eight-domain result picker.
+- Added separate VidSrc Scraper endpoint setting and connection test.
+- Added bounded trusted-host handling for HLS URLs returned by the configured private scraper.
+- Migrated the previous Torrent selection index safely after inserting two new source options.
+
+- Added Persian setup guide for both self-hosted backends and provider inventories.
+
+
+## Version 46 — one on-device HLS provider
+- Added `CineSuClient.kt`: builds CineSu movie and TV HLS manifest URLs directly in Android; no Node.js/Chromium backend is needed for this source.
+- Added CineSu to the playback source picker while preserving all existing source indices; saved Torrent selections are migrated from index 7 to 8.
+- Added CineSu to the player URL allowlist, supplied its root Referer, and route its `.m3u8` manifest directly to Media3 instead of treating it as an embed page.
+- Added unit tests for movie/TV URL construction and invalid input rejection.
+- Included the upstream PolyForm Noncommercial license and required copyright notice for the adapted CinePro Core URL pattern.
+- Other CinePro providers remain backend-dependent where their source implementations require proxying, server-side headers, encrypted response handling, or browser automation; they are not falsely marked as APK-native.
+
+
+## Cinema v47 — Native VidApi + Kotlin build fixes
+
+- Added a direct Android VidApi stream resolver for movie and TV requests.
+- Added provider request headers to Media3 playback requests for VidApi streams and HLS child requests.
+- Added VidApi to the source picker without requiring CinePro Core/Node.js.
+- Fixed missing Compose `height` import and removed the invalid explicit `weight` import.
+- Fixed the trailing-lambda call to `GlassIconButton` by naming `onClick`.
+- Live provider availability and device playback still require external testing.
