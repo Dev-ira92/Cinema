@@ -1126,6 +1126,10 @@ private fun PlayerContent(
                 f.label ?: f.language?.let { code -> Locale(code).displayLanguage.ifBlank { code } } ?: "$prefix ${i + 1}"
             val textOff = exoPlayer.trackSelectionParameters.disabledTrackTypes.contains(C.TRACK_TYPE_TEXT) ||
                 groups.none { it.type == C.TRACK_TYPE_TEXT && it.isSelected }
+            val audioTrackCount = groups.filter { it.type == C.TRACK_TYPE_AUDIO }.sumOf { it.length }
+            val subtitleTrackCount = groups.filter { it.type == C.TRACK_TYPE_TEXT }.sumOf { it.length }
+            val videoVariantCount = groups.filter { it.type == C.TRACK_TYPE_VIDEO }
+                .sumOf { group -> (0 until group.length).count { group.getTrackFormat(it).height > 0 } }
 
             Box(
                 modifier = Modifier
@@ -1165,10 +1169,13 @@ private fun PlayerContent(
                                 Text("بستن", color = CinemaPrimaryLight)
                             }
                         }
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            GlassChip("کیفیت", tracksTab == 0, { tracksTab = 0 })
-                            GlassChip("صدا", tracksTab == 1, { tracksTab = 1 })
-                            GlassChip("زیرنویس", tracksTab == 2, { tracksTab = 2 })
+                        Row(
+                            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            GlassChip("کیفیت · $videoVariantCount", tracksTab == 0, { tracksTab = 0 })
+                            GlassChip("صدا · $audioTrackCount", tracksTab == 1, { tracksTab = 1 })
+                            GlassChip("زیرنویس · $subtitleTrackCount", tracksTab == 2, { tracksTab = 2 })
                         }
                         // Quality: the variants of an adaptive (HLS) stream
                         if (tracksTab == 0) Column(Modifier.fillMaxWidth()) {
@@ -1256,7 +1263,10 @@ private fun PlayerContent(
                                 modifier = Modifier.padding(bottom = 8.dp))
 
                             Text("زبان ترجیحی", color = CinemaMuted, style = MaterialTheme.typography.bodySmall)
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
                                 listOf("fa" to "فارسی", "en" to "English", "" to "بدون ترجیح").forEach { (code, name) ->
                                     GlassChip(
                                         name,
@@ -1310,6 +1320,11 @@ private fun PlayerContent(
                                     Text(tsdbSubtitleError, color = CinemaMuted, style = MaterialTheme.typography.bodySmall)
                                 }
                                 if (tsdbSubtitleResults.isNotEmpty()) {
+                                    Text(
+                                        "زیرنویس‌های ذخیره‌شده روی دستگاه · ${tsdbSubtitleResults.size}",
+                                        color = CinemaPrimaryLight,
+                                        style = MaterialTheme.typography.labelMedium
+                                    )
                                     Column(
                                         modifier = Modifier.heightIn(max = 125.dp).verticalScroll(rememberScrollState()),
                                         verticalArrangement = Arrangement.spacedBy(5.dp)
@@ -1352,7 +1367,10 @@ private fun PlayerContent(
                                 color = CinemaMuted,
                                 style = MaterialTheme.typography.bodySmall
                             )
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
                                 listOf(-5000, -2000, -500, 0, 500, 2000, 5000).forEach { offset ->
                                     GlassChip(
                                         when (offset) {
