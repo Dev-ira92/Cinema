@@ -33,7 +33,25 @@ private fun schemeFor(p: Palette) =
         error = p.red, outline = p.border, scrim = Color(0xB3000000)
     )
 
-private val base = Typography(defaultFontFamily = CinemaFontFamily)
+private val base = Typography().let { t ->
+    Typography(
+        displayLarge = t.displayLarge.copy(fontFamily = CinemaFontFamily),
+        displayMedium = t.displayMedium.copy(fontFamily = CinemaFontFamily),
+        displaySmall = t.displaySmall.copy(fontFamily = CinemaFontFamily),
+        headlineLarge = t.headlineLarge.copy(fontFamily = CinemaFontFamily),
+        headlineMedium = t.headlineMedium.copy(fontFamily = CinemaFontFamily),
+        headlineSmall = t.headlineSmall.copy(fontFamily = CinemaFontFamily),
+        titleLarge = t.titleLarge.copy(fontFamily = CinemaFontFamily),
+        titleMedium = t.titleMedium.copy(fontFamily = CinemaFontFamily),
+        titleSmall = t.titleSmall.copy(fontFamily = CinemaFontFamily),
+        bodyLarge = t.bodyLarge.copy(fontFamily = CinemaFontFamily),
+        bodyMedium = t.bodyMedium.copy(fontFamily = CinemaFontFamily),
+        bodySmall = t.bodySmall.copy(fontFamily = CinemaFontFamily),
+        labelLarge = t.labelLarge.copy(fontFamily = CinemaFontFamily),
+        labelMedium = t.labelMedium.copy(fontFamily = CinemaFontFamily),
+        labelSmall = t.labelSmall.copy(fontFamily = CinemaFontFamily)
+    )
+}
 
 /**
  * Type scale. No letterSpacing on body/label styles on purpose: letter spacing breaks
