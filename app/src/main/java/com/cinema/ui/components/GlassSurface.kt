@@ -156,7 +156,7 @@ fun GlassPanel(
     )
 }
 
-/** Page background: midnight black with two very soft ambient glows. */
+/** Page background: flat theme background (matches the reference app, no glow). */
 @Composable
 fun CinemaBackdrop(
     modifier: Modifier = Modifier,
@@ -165,23 +165,7 @@ fun CinemaBackdrop(
 ) {
     Box(
         modifier = modifier
-            .background(CinemaBackground)
-            .drawBehind {
-                drawRect(
-                    Brush.radialGradient(
-                        colors = listOf(glow.copy(alpha = 0.20f), Color.Transparent),
-                        center = Offset(size.width * 0.15f, 0f),
-                        radius = size.minDimension * 0.95f
-                    )
-                )
-                drawRect(
-                    Brush.radialGradient(
-                        colors = listOf(CinemaSecondary.copy(alpha = 0.09f), Color.Transparent),
-                        center = Offset(size.width * 0.95f, size.height * 0.9f),
-                        radius = size.minDimension * 0.85f
-                    )
-                )
-            },
+            .background(CinemaBackground),
         content = content
     )
 }
