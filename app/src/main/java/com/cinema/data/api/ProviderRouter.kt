@@ -1,13 +1,28 @@
 package com.cinema.data.api
 
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+
+enum class ProviderStatus { Idle, Running, Ok, Failed }
+
+/** Result of the last run of one provider, so the UI can show each one separately. */
+data class ProviderReport(
+    val name: String,
+    val status: ProviderStatus = ProviderStatus.Idle,
+    val sources: List<CineProResolvedSource> = emptyList(),
+    val error: String? = null
+)
 
 /**
- * Runs the ported providers inside the app (no external server needed).
- * Every provider runs in parallel; a failing provider never blocks the others.
+ * Runs the in-app providers in parallel. Every provider reports its own status
+ * (ok / failed with the reason), and a failing provider never blocks the others.
  */
 object ProviderRouter {
 
@@ -39,35 +54,78 @@ object ProviderRouter {
         Named("VixSrc") { id, tv, s, e -> PortedVixSrc.resolve(id, tv, s, e) }
     )
 
-    /** Every ported provider, merged into one list of playable sources. */
+    /** Names of every provider, in display order. */
+    val providerNames: List<String> = allProviders.map { it.name }
+
+    private val _reports = MutableStateFlow(providerNames.associateWith { ProviderReport(it) })
+
+    /** Latest report per provider name. Observed by the provider sheet. */
+    val reports: StateFlow<Map<String, ProviderReport>> = _reports.asStateFlow()
+
+    /** Every provider, merged into one list of playable sources. */
     suspend fun resolveAll(tmdbId: String, isTv: Boolean, season: Int, episode: Int): Result<List<CineProResolvedSource>> =
-        resolveGroup(allProviders, tmdbId, isTv, season, episode)
+        runGroup(allProviders, tmdbId, isTv, season, episode)
 
-    /** Only the VidSrc family (VidSrc and VixSrc). */
+    /** Only VidSrc and VixSrc. */
     suspend fun resolveVidSrc(tmdbId: String, isTv: Boolean, season: Int, episode: Int): Result<List<CineProResolvedSource>> =
-        resolveGroup(vidSrcProviders, tmdbId, isTv, season, episode)
+        runGroup(vidSrcProviders, tmdbId, isTv, season, episode)
 
-    private suspend fun resolveGroup(
+    /** Runs a single provider again, for the "retry" button of that provider. */
+    suspend fun resolveOne(name: String, tmdbId: String, isTv: Boolean, season: Int, episode: Int): Result<List<CineProResolvedSource>> {
+        val provider = allProviders.firstOrNull { it.name == name }
+            ?: return Result.failure(IllegalArgumentException("پرووایدر ناشناخته: $name"))
+        return runGroup(listOf(provider), tmdbId, isTv, season, episode)
+    }
+
+    private fun setReport(report: ProviderReport) {
+        _reports.update { it + (report.name to report) }
+    }
+
+    private suspend fun runGroup(
         group: List<Named>,
         tmdbId: String,
         isTv: Boolean,
         season: Int,
         episode: Int
     ): Result<List<CineProResolvedSource>> = coroutineScope {
+        group.forEach { setReport(ProviderReport(it.name, ProviderStatus.Running)) }
+
         val outcomes = group.map { provider ->
-            async(Dispatchers.IO) { provider.name to provider.call(tmdbId, isTv, season, episode) }
+            async(Dispatchers.IO) {
+                val result = try {
+                    provider.call(tmdbId, isTv, season, episode)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Result.failure(e)
+                }
+                provider.name to result
+            }
         }.awaitAll()
 
-        val sources = mutableListOf<CineProResolvedSource>()
+        val merged = mutableListOf<CineProResolvedSource>()
         val errors = mutableListOf<String>()
         for ((name, result) in outcomes) {
             result.fold(
-                onSuccess = { sources += it.sources },
-                onFailure = { errors += "$name: ${it.message ?: "خطای نامشخص"}" }
+                onSuccess = { ok ->
+                    val list = ok.sources.distinctBy { it.url }
+                    if (list.isEmpty()) {
+                        setReport(ProviderReport(name, ProviderStatus.Failed, emptyList(), "هیچ لینکی برنگشت"))
+                        errors += "$name: هیچ لینکی برنگشت"
+                    } else {
+                        setReport(ProviderReport(name, ProviderStatus.Ok, list, null))
+                        merged += list
+                    }
+                },
+                onFailure = { e ->
+                    val message = e.message ?: "خطای نامشخص"
+                    setReport(ProviderReport(name, ProviderStatus.Failed, emptyList(), message))
+                    errors += "$name: $message"
+                }
             )
         }
 
-        val unique = sources.distinctBy { it.url }
+        val unique = merged.distinctBy { it.url }
         if (unique.isEmpty()) {
             Result.failure(IllegalStateException(errors.joinToString("\n").ifBlank { "هیچ منبعی پیدا نشد." }))
         } else {
