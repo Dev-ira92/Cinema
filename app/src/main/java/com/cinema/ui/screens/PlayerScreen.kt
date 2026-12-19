@@ -1132,17 +1132,39 @@ private fun PlayerContent(
                     .fillMaxSize()
                     .background(Color(0x99000000))
                     .pressable(role = null, pressedScale = 1f) { showTracksMenu = false },
-                contentAlignment = Alignment.TopStart
+                contentAlignment = Alignment.Center
             ) {
                 GlassPanel(
-                    modifier = Modifier.systemBarsPadding().displayCutoutPadding().padding(start = 12.dp, top = 96.dp, end = 12.dp).widthIn(max = 320.dp),
+                    modifier = Modifier
+                        .systemBarsPadding()
+                        .displayCutoutPadding()
+                        .padding(16.dp)
+                        .widthIn(max = 420.dp)
+                        .fillMaxWidth()
+                        .fillMaxHeight(0.84f),
                     level = GlassLevel.Overlay,
                     shape = CinemaShapes.xlarge
                 ) {
                     Column(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .verticalScroll(rememberScrollState()),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                "تنظیمات پخش",
+                                color = CinemaText,
+                                style = MaterialTheme.typography.titleMedium
+                            )
+                            TextButton(onClick = { showTracksMenu = false }) {
+                                Text("بستن", color = CinemaPrimaryLight)
+                            }
+                        }
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             GlassChip("کیفیت", tracksTab == 0, { tracksTab = 0 })
                             GlassChip("صدا", tracksTab == 1, { tracksTab = 1 })
@@ -1637,8 +1659,9 @@ private fun PlayerContent(
                         modifier = Modifier
                             .align(Alignment.TopEnd)
                             .then(cornerPadding)
-                            .widthIn(max = 220.dp)
-                            .padding(top = 6.dp),
+                            .widthIn(max = 240.dp)
+                            .glassSurface(CinemaShapes.large, GlassLevel.OnImage)
+                            .padding(horizontal = 10.dp, vertical = 7.dp),
                         horizontalAlignment = Alignment.End
                     ) {
                         Text(
