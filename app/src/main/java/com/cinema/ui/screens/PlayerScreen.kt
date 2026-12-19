@@ -1584,9 +1584,11 @@ private fun PlayerContent(
                                     visualSize = 34.dp, iconSize = 18.dp, level = GlassLevel.Subtle,
                                     onClick = { if (isFullscreen) isFullscreen = false else onBack() }
                                 )
-                                if (hasTracks) GlassIconButton(
+                                // Keep this entry available even when the stream has no embedded tracks:
+                                // the subtitle panel can still search and add an external subtitle.
+                                GlassIconButton(
                                     icon = Icons.Rounded.Subtitles,
-                                    contentDescription = "کیفیت، صدا و زیرنویس",
+                                    contentDescription = "صدا و زیرنویس",
                                     visualSize = 34.dp, iconSize = 18.dp, level = GlassLevel.Subtle,
                                     onClick = { showTracksMenu = true; menuOpen = false }
                                 )
@@ -1671,6 +1673,26 @@ private fun PlayerContent(
                         )
                         if (info.isNotBlank()) {
                             Text(info, color = CinemaMuted, style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                        }
+                        Row(
+                            modifier = Modifier
+                                .padding(top = 4.dp)
+                                .glassSurface(CinemaShapes.pill, GlassLevel.Subtle)
+                                .padding(horizontal = 8.dp, vertical = 3.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Box(
+                                Modifier
+                                    .size(6.dp)
+                                    .background(CinemaPrimaryLight, CircleShape)
+                            )
+                            Text(
+                                if (progressSource == "internal") "سرور داخلی" else "سرور گلوبال",
+                                color = CinemaPrimaryLight,
+                                style = MaterialTheme.typography.labelSmall,
+                                maxLines = 1
+                            )
                         }
                     }
 
