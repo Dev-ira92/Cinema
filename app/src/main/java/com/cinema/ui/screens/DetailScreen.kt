@@ -626,7 +626,7 @@ fun DetailScreen(
                                     torrentSource -> "تورنت"
                                     vidApiSource -> "VidApi · مستقیم"
                                     cineSuSource -> "CineSu · مستقیم"
-                                    coreSource -> "CinePro Core"
+                                    coreSource -> "پرووایدرها"
                                     vidSrcScraperSource -> "VidSrc Scraper"
                                     else -> Server2.servers.getOrNull(source)?.label.orEmpty()
                                 },
@@ -669,7 +669,11 @@ fun DetailScreen(
                                         else -> com.cinema.data.api.VidApiPlaybackClient.resolve(tmdb, item.isTv, selectedSeason, selectedEpisode)
                                     }
                                     result.onSuccess { coreSources = it; showCoreSources = true }
-                                        .onFailure { coreError = it.message ?: "دریافت منابع ناموفق بود." }
+                                        .onFailure {
+                                            coreError = it.message ?: "دریافت منابع ناموفق بود."
+                                            // Still open the provider list so the per-provider reasons are visible.
+                                            if (source == coreSource) showCoreSources = true
+                                        }
                                     coreLoading = false
                                 }
                             } else {
@@ -953,7 +957,21 @@ fun DetailScreen(
         }
     }
 
-    if (showCoreSources) {
+    if (showCoreSources && source == coreSource) {
+        ProviderSheet(
+            tmdb = MediaIds.tmdbOrNull(item.tmdbId).orEmpty(),
+            isTv = item.isTv,
+            season = selectedSeason,
+            episode = selectedEpisode,
+            onDismiss = { showCoreSources = false },
+            onPick = { resolved ->
+                showCoreSources = false
+                val epTitle = if (item.isTv) "${item.title} S${selectedSeason}E${selectedEpisode}" else item.title
+                onPlay(resolved.url, epTitle, item.tmdbId.orEmpty(), item.isTv, selectedSeason, selectedEpisode)
+            }
+        )
+    }
+    if (showCoreSources && source != coreSource) {
         GlassBottomSheet(onDismiss = { showCoreSources = false }, title = "منابع ${when (source) { vidSrcScraperSource -> "VidSrc Scraper"; vidApiSource -> "VidApi"; else -> "CinePro Core" }} · ${coreSources.size}") {
             coreSources.forEach { resolved ->
                 GlassPanel(onClick = {
