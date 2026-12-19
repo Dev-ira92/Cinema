@@ -237,33 +237,72 @@ object AppPrefs {
         prefs(context).edit().putBoolean(playerKey(KEY_AUTO_FULLSCREEN, source), v).apply()
     }
 
-    /** Last chosen play source: index in Server2.servers, or servers.size = torrent. */
+    /** Last chosen source: five legacy embeds, CinePro Core, VidSrc Scraper, on-device CineSu, then Torrent. */
     fun playSource(context: Context): Int {
         val p = prefs(context)
         val version = p.getInt("play_source_order_version", 0)
-        if (version < 1) {
-            // Previous order: Vidfast, Cinezo, VAPLayer, Torrent. Insert VidLink first.
-            val migrated = if (!p.contains(KEY_SOURCE)) 0 else when (val old = p.getInt(KEY_SOURCE, 0)) {
-                0 -> 1; 1 -> 2; 2 -> 3; 3 -> 4; else -> old.coerceIn(0, 20)
+        val old = p.getInt(KEY_SOURCE, 0)
+        val migrated = when {
+            version < 1 -> if (!p.contains(KEY_SOURCE)) 0 else when (old) {
+                0 -> 2 // Vidfast
+                1 -> 3 // Cinezo
+                2 -> 4 // VAPLayer
+                3 -> 8 // Torrent
+                else -> old.coerceIn(0, 20)
             }
-            p.edit().putInt(KEY_SOURCE, migrated).putInt("play_source_order_version", 1).apply()
-            return migrated
-        }
-        if (version < 2) {
-            // Insert VidSrc after VidLink; shift the existing providers and Torrent down one slot.
-            val migrated = if (!p.contains(KEY_SOURCE)) 0 else when (val old = p.getInt(KEY_SOURCE, 0)) {
-                0 -> 0; 1 -> 2; 2 -> 3; 3 -> 4; 4 -> 5; else -> old.coerceIn(0, 20)
+            version < 2 -> when (old) {
+                0 -> 0 // VidLink
+                1 -> 2 // Vidfast
+                2 -> 3 // Cinezo
+                3 -> 4 // VAPLayer
+                4 -> 8 // Torrent
+                else -> old.coerceIn(0, 20)
             }
-            p.edit().putInt(KEY_SOURCE, migrated).putInt("play_source_order_version", 2).apply()
-            return migrated
+            version < 3 -> if (old == 5) 8 else old.coerceIn(0, 20) // old Torrent index
+            version < 4 -> if (old == 6) 8 else old.coerceIn(0, 20) // v3 CinePro-only preview
+            version < 5 -> if (old == 7) 8 else old.coerceIn(0, 20) // move saved Torrent after new on-device CineSu
+            else -> old.coerceIn(0, 20)
         }
-        return p.getInt(KEY_SOURCE, 0).coerceIn(0, 20)
+        if (version < 5) p.edit().putInt(KEY_SOURCE, migrated).putInt("play_source_order_version", 5).apply()
+        return migrated
     }
 
     fun setPlaySource(context: Context, v: Int) {
         prefs(context).edit().putInt(KEY_SOURCE, v.coerceIn(0, 20))
-            .putInt("play_source_order_version", 2).apply()
+            .putInt("play_source_order_version", 5).apply()
     }
+
+    // ── Personal CinePro Core connection ──────────────────────────────────
+    private const val KEY_CINEPRO_BASE_URL = "cinepro_core_base_url"
+
+    fun cineProBaseUrl(context: Context): String =
+        prefs(context).getString(KEY_CINEPRO_BASE_URL, "").orEmpty().trim().trimEnd('/')
+
+    fun setCineProBaseUrl(context: Context, value: String) {
+        prefs(context).edit().putString(KEY_CINEPRO_BASE_URL, value.trim().trimEnd('/')).apply()
+    }
+
+    private const val KEY_VIDSRC_SCRAPER_URL = "vidsrc_scraper_base_url"
+    private const val KEY_BACKEND_STREAM_HOSTS = "backend_stream_hosts"
+
+    fun vidSrcScraperBaseUrl(context: Context): String =
+        prefs(context).getString(KEY_VIDSRC_SCRAPER_URL, "").orEmpty().trim().trimEnd('/')
+
+    fun setVidSrcScraperBaseUrl(context: Context, value: String) {
+        prefs(context).edit().putString(KEY_VIDSRC_SCRAPER_URL, value.trim().trimEnd('/')).apply()
+    }
+
+    fun rememberBackendStreamHost(context: Context, host: String) {
+        val clean = host.trim().lowercase().takeIf { it.isNotBlank() } ?: return
+        val current = prefs(context).getString(KEY_BACKEND_STREAM_HOSTS, "").orEmpty()
+            .split(',').map { it.trim() }.filter { it.isNotBlank() }.toMutableList()
+        val updated = (listOf(clean) + current.filterNot { it == clean }).take(20)
+        prefs(context).edit().putString(KEY_BACKEND_STREAM_HOSTS, updated.joinToString(",")).apply()
+    }
+
+    fun isBackendStreamHost(context: Context, host: String): Boolean =
+        host.lowercase() in prefs(context).getString(KEY_BACKEND_STREAM_HOSTS, "").orEmpty()
+            .split(',').map { it.trim() }.filter { it.isNotBlank() }
 
     // ── App language (whole UI) ───────────────────────────────────────────
     fun appLang(context: Context): String = prefs(context).getString(KEY_APP_LANG, "fa") ?: "fa"
